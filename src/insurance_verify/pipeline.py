@@ -23,6 +23,17 @@ from synth.payers import PRACTICE, get_payer
 # An event is a dict: {"step": str, "status": str, "detail": str, "elapsed_ms": int}
 EventCallback = Callable[[dict], None]
 
+# Stedi requires a member ID of length 2-80; enforce it as a deterministic gate
+# before any eligibility request is built or sent, so a score like the
+# unreadable card produced never reaches Stedi.
+MEMBER_ID_MIN_LEN = 2
+MEMBER_ID_MAX_LEN = 80
+
+
+class CardUnreadableError(Exception):
+    """Raised when required fields are missing/unusable, so the pipeline halts
+    before building a 270 or calling Stedi."""
+
 
 def _noop(event: dict) -> None:
     pass
@@ -55,10 +66,22 @@ class Pipeline:
         self._event("extract", "done", f"confidence: {result.overall_confidence:.2f}")
         self._event("extract_result", "done", result.model_dump_json())
 
-        # 2. Validate
+        # 2. Validate - hard gate: required fields must be present and usable
+        # before any request is built or sent. An unreadable card halts here.
         self._event("validate", "started", "Checking fields")
         validated = self._validate(result)
         self._event("validate", "done", "Fields OK" if validated else "Needs review")
+        if not validated:
+            fields = self._missing_fields(result)
+            if len(fields) == 1:
+                clause = f"the {fields[0]} could not be read"
+            else:
+                clause = " and ".join(fields) + " could not be read"
+            raise CardUnreadableError(
+                f"Card unreadable - {clause}. "
+                "Capture a clearer, well-lit photo of the card. "
+                "No eligibility request was sent."
+            )
 
         # 3. Build 270
         self._event("270", "started", "Building eligibility request")
@@ -143,10 +166,25 @@ class Pipeline:
             needs_review=False,
         )
 
-    def _validate(self, result: ExtractionResult) -> bool:
-        """Deterministic validation: required fields present, ID format sane."""
+    def _missing_fields(self, result: ExtractionResult) -> list[str]:
+        """Return the human labels of required fields that failed the gate.
+        Empty list means the card is usable."""
         card = result.card
-        ok = bool(card.member_id and card.payer_id)
+        missing: list[str] = []
+        member_ok = bool(card.member_id) and (
+            MEMBER_ID_MIN_LEN <= len(card.member_id) <= MEMBER_ID_MAX_LEN
+        )
+        if not member_ok:
+            missing.append("member ID")
+        if not card.payer_id:
+            missing.append("payer")
+        return missing
+
+    def _validate(self, result: ExtractionResult) -> bool:
+        """Deterministic gate: member ID present and length-valid, payer present.
+        Mirrors the constraint Stedi enforces, so an unusable read halts here
+        instead of reaching the eligibility call."""
+        ok = not self._missing_fields(result)
         result.needs_review = not ok
         return ok
 

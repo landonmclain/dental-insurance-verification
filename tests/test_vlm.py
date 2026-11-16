@@ -176,3 +176,88 @@ def test_extract_vlm_low_confidence_on_format_mismatch(monkeypatch, tmp_path: Pa
 
     result = vlm.extract_vlm(png)
     assert result.confidences["member_id"] == 0.5
+
+
+# --- self-reported per-field confidence (flows through alongside the proxy) ---
+
+
+def test_extract_vlm_parses_self_reported_confidence(monkeypatch, tmp_path: Path):
+    # The model self-reports a per-field confidence map; it is recorded as
+    # self_confidence, clamped to 0-1, coexisting with the format-validity proxy.
+    _mock_call(
+        monkeypatch,
+        {
+            "member_id": "123456789",
+            "group_id": "5121024",
+            "payer_id": "AMTAS00425",
+            "subscriber_first": "Jane",
+            "subscriber_last": "Doe",
+            "payer_name": "Ameritas",
+            "plan_name": "DENTAL PLAN PLUS",
+            "confidence": {
+                "member_id": 0.9,
+                "group_id": 0.8,
+                "payer_id": 1.4,
+                "subscriber_first": "high",
+                "subscriber_last": 0.7,
+            },
+        },
+    )
+    png = tmp_path / "card.png"
+    png.write_bytes(b"fake-png-bytes")
+
+    result = vlm.extract_vlm(png)
+    # Self-reported map recorded; clamped (1.4 -> 1.0), non-numeric dropped ("high").
+    assert result.self_confidence["member_id"] == 0.9
+    assert result.self_confidence["payer_id"] == 1.0
+    assert result.self_confidence["subscriber_last"] == 0.7
+    assert "subscriber_first" not in result.self_confidence
+    # The proxy still runs alongside; both maps present.
+    assert result.confidences["member_id"] == 0.95
+    assert result.confidences["payer_id"] == 0.95
+
+
+def test_self_report_does_not_drive_needs_review(monkeypatch, tmp_path: Path):
+    # A low self-reported confidence must NOT flip needs_review - the proxy
+    # (format-validity) stays the needs_review driver, per "keep both gates".
+    _mock_call(
+        monkeypatch,
+        {
+            "member_id": "123456789",
+            "group_id": "5121024",
+            "payer_id": "AMTAS00425",
+            "subscriber_first": "Jane",
+            "subscriber_last": "Doe",
+            "payer_name": "Ameritas",
+            "plan_name": "DENTAL PLAN PLUS",
+            "confidence": {"member_id": 0.1, "payer_id": 0.1},
+        },
+    )
+    png = tmp_path / "card.png"
+    png.write_bytes(b"fake-png-bytes")
+
+    result = vlm.extract_vlm(png)
+    # Self-report is low, proxy is high -> needs_review is proxy-driven (False).
+    assert result.self_confidence["member_id"] == 0.1
+    assert result.overall_confidence > 0.7
+    assert result.needs_review is False
+
+
+def test_extract_vlm_no_self_report_map(monkeypatch, tmp_path: Path):
+    # When the model omits the confidence map, self_confidence is empty and the
+    # proxy/gate path is unchanged.
+    _mock_call(
+        monkeypatch,
+        {
+            "member_id": "123456789",
+            "payer_id": "AMTAS00425",
+            "subscriber_first": "Jane",
+            "subscriber_last": "Doe",
+        },
+    )
+    png = tmp_path / "card.png"
+    png.write_bytes(b"fake-png-bytes")
+
+    result = vlm.extract_vlm(png)
+    assert result.self_confidence == {}
+    assert result.confidences["member_id"] == 0.95

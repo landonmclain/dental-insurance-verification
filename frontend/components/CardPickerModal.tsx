@@ -35,10 +35,10 @@ export function CardPickerModal({ onSelect, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl dark:bg-neutral-900"
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl bg-white p-6 shadow-xl dark:bg-neutral-900"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex shrink-0 items-center justify-between">
           <h3 className="text-lg font-semibold">Choose a sample card</h3>
           <button
             type="button"
@@ -54,7 +54,8 @@ export function CardPickerModal({ onSelect, onClose }: Props) {
         ) : cards.length === 0 ? (
           <p className="text-sm text-slate-500 dark:text-neutral-400">No generated cards found.</p>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
             {cards.map((card) => (
               <button
                 type="button"
@@ -72,6 +73,7 @@ export function CardPickerModal({ onSelect, onClose }: Props) {
                 </div>
               </button>
             ))}
+            </div>
           </div>
         )}
       </div>

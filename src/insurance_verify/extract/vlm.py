@@ -26,6 +26,12 @@ fields and return ONLY a JSON object (no markdown, no prose) with these keys:
 - subscriber_last: the member's last name as printed on the card
 - payer_name: the insurance company / payer name as printed on the card (e.g. "Ameritas")
 - plan_name: the plan or product name as printed on the card (e.g. "DENTAL PLAN PLUS")
+- confidence: a JSON object with one key per field above (member_id, group_id,
+  payer_id, subscriber_first, subscriber_last, payer_name, plan_name), each a
+  number from 0.0 to 1.0 rating how clearly and confidently you read that field
+  from the image. Use 0.0 when the field is blank or illegible, 1.0 when it is
+  crystal clear. Rate legibility of what you see, not whether the value looks
+  plausible.
 Return valid JSON only."""
 
 
@@ -98,6 +104,21 @@ def _call_openai(image_path: str | Path, model: str, api_key: str) -> dict:
     )
 
 
+def _self_confidence(data: dict) -> dict[str, float]:
+    """Parse the model's self-reported confidence map. Clamp each value to 0-1,
+    drop keys with non-numeric values. Empty dict when the model omits it."""
+    raw = data.get("confidence")
+    if not isinstance(raw, dict):
+        return {}
+    conf: dict[str, float] = {}
+    for key, val in raw.items():
+        if isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)):
+            conf[str(key)] = max(0.0, min(1.0, float(val)))
+    return conf
+
+
 def _confidences(card: CardFields) -> dict[str, float]:
     """Confidence from validating extracted IDs against the payer's known format,
     not the model's self-report.
@@ -140,10 +161,12 @@ def extract_vlm(image_path: str | Path) -> ExtractionResult:
         plan_name=data.get("plan_name") or data.get("plan"),
     )
     confidences = _confidences(card)
+    self_confidence = _self_confidence(data)
     overall = sum(confidences.values()) / len(confidences)
     return ExtractionResult(
         card=card,
         confidences=confidences,
+        self_confidence=self_confidence,
         overall_confidence=overall,
         tier="vlm",
         needs_review=overall < settings.confidence_threshold,

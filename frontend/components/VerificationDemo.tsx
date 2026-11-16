@@ -67,6 +67,7 @@ export type ExtractionResult = {
     subscriber_address_zip?: string;
   };
   confidences: Record<string, number>;
+  self_confidence: Record<string, number>;
   overall_confidence: number;
   tier: string;
   needs_review: boolean;

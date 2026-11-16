@@ -3,18 +3,18 @@
 import type { ExtractionResult } from "./VerificationDemo";
 
 export function ExtractionPanel({ result }: { result: ExtractionResult }) {
-  const fields: [string, string | undefined][] = [
-    ["Member ID", result.card.member_id],
-    ["Group ID", result.card.group_id],
-    ["Payer ID", result.card.payer_id],
-    ["Payer", result.card.payer_name],
-    ["Plan", result.card.plan_name],
+  const fields = [
+    ["Member ID", result.card.member_id, "member_id"] as const,
+    ["Group ID", result.card.group_id, "group_id"] as const,
+    ["Payer ID", result.card.payer_id, "payer_id"] as const,
+    ["Payer", result.card.payer_name, "payer_name"] as const,
+    ["Plan", result.card.plan_name, "plan_name"] as const,
     [
       "Subscriber",
       [result.card.subscriber_first, result.card.subscriber_last]
         .filter(Boolean)
         .join(" ") || undefined,
-    ],
+    ] as const,
     [
       "Address",
       [
@@ -45,10 +45,18 @@ export function ExtractionPanel({ result }: { result: ExtractionResult }) {
         </div>
         <table className="w-full text-left">
           <tbody>
-            {fields.map(([label, value]) => (
+            {fields.map(([label, value, key]) => (
               <tr key={label} className="border-b border-neutral-800 last:border-0">
                 <td className="py-1 pr-3 text-neutral-400">{label}</td>
-                <td className="py-1 font-mono">{value}</td>
+                <td className="py-1 pr-3 font-mono">{value}</td>
+                <td className="py-1 font-mono text-neutral-400">
+                  {key
+                    ? [
+                        `proxy ${result.confidences[key]?.toFixed(2) ?? "-"}`,
+                        `self ${result.self_confidence[key]?.toFixed(2) ?? "-"}`,
+                      ].join(" · ")
+                    : ""}
+                </td>
               </tr>
             ))}
           </tbody>

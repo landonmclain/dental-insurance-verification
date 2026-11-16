@@ -5,9 +5,19 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from insurance_verify.pipeline import Pipeline, run_pipeline
+import pytest
+
+from insurance_verify.pipeline import (
+    CardUnreadableError,
+    Pipeline,
+    run_pipeline,
+)
 from insurance_verify.schemas.card import CardFields, ExtractionResult
-from insurance_verify.schemas.eligibility import EligibilityRequest270, Subscriber
+from insurance_verify.schemas.eligibility import (
+    EligibilityRequest270,
+    EligibilityResponse271,
+    Subscriber,
+)
 from insurance_verify.schemas.summary import BenefitSummary
 
 
@@ -127,6 +137,108 @@ def test_check_eligibility_returns_response():
     resp = Pipeline()._check_eligibility(req)
     assert resp.status in ("active", "inactive")
     assert resp.benefits
+
+
+def test_run_halts_on_unreadable_card_before_stedi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """An unreadable card (empty member ID) halts in validate and never reaches
+    the eligibility call — the gate that the Stedi 400 exposed."""
+    png = _make_gt(tmp_path)
+    calls = []
+
+    def fake_stedi(request):
+        calls.append(request)
+        return EligibilityResponse271(
+            trace_number="X", subscriber=request.subscriber, status="active",
+            benefits=[], raw="{}", x12="",
+        )
+
+    monkeypatch.setenv("IV_MODE", "live")
+    monkeypatch.setattr("insurance_verify.eligibility.stedi.check_eligibility", fake_stedi)
+
+    # Force the gate: sidecar has a member id, so overwrite extraction with an
+    # empty member id (the unreadable-card shape).
+    def _extract(self, image_path):
+        return ExtractionResult(
+            card=CardFields(member_id="", payer_id="AMTAS00425"),
+            overall_confidence=0.125,
+            tier="vlm",
+        )
+
+    monkeypatch.setattr(Pipeline, "_extract", _extract)
+
+    with pytest.raises(CardUnreadableError):
+        Pipeline().run(png)
+    assert calls == [], "the gate must halt before Stedi is called"
+
+
+def test_halts_message_names_member_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """When only the member ID fails, the halt message names it - not 'payer'."""
+    png = _make_gt(tmp_path)
+    monkeypatch.setenv("IV_MODE", "live")
+
+    def _extract(self, image_path):
+        return ExtractionResult(
+            card=CardFields(member_id="", payer_id="AMTAS00425"),
+            overall_confidence=0.125,
+            tier="vlm",
+        )
+
+    monkeypatch.setattr(Pipeline, "_extract", _extract)
+    with pytest.raises(CardUnreadableError) as exc:
+        Pipeline().run(png)
+    msg = str(exc.value)
+    assert "member ID" in msg
+    assert "payer" not in msg  # payer was read fine -> not named
+
+
+def test_halts_message_names_payer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """When only the payer fails, the halt message names it - not 'member ID'."""
+    png = _make_gt(tmp_path)
+    monkeypatch.setenv("IV_MODE", "live")
+
+    def _extract(self, image_path):
+        return ExtractionResult(
+            card=CardFields(member_id="123456789", payer_id=None),
+            overall_confidence=0.125,
+            tier="vlm",
+        )
+
+    monkeypatch.setattr(Pipeline, "_extract", _extract)
+    with pytest.raises(CardUnreadableError) as exc:
+        Pipeline().run(png)
+    msg = str(exc.value)
+    assert "payer" in msg
+    assert "member ID" not in msg
+
+
+def test_halts_message_names_both_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """When both fail, the halt message names both."""
+    png = _make_gt(tmp_path)
+    monkeypatch.setenv("IV_MODE", "live")
+
+    def _extract(self, image_path):
+        return ExtractionResult(
+            card=CardFields(member_id="", payer_id=None),
+            overall_confidence=0.125,
+            tier="vlm",
+        )
+
+    monkeypatch.setattr(Pipeline, "_extract", _extract)
+    with pytest.raises(CardUnreadableError) as exc:
+        Pipeline().run(png)
+    msg = str(exc.value)
+    assert "member ID" in msg
+    assert "payer" in msg
+
+
+def test_validate_rejects_too_short_member_id():
+    """A 1-char member id violates Stedi's 2-80 length constraint."""
+    result = ExtractionResult(
+        card=CardFields(member_id="1", payer_id="AMTAS00425"),
+        overall_confidence=0.9,
+    )
+    assert Pipeline()._validate(result) is False
+    assert result.needs_review is True
 
 
 def test_summarize_returns_summary():
