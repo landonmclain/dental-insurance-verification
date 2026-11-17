@@ -28,6 +28,11 @@ export function ExtractionPanel({ result }: { result: ExtractionResult }) {
     ],
   ].filter(([, v]) => v !== undefined && v !== "");
 
+  const selfVals = Object.values(result.self_confidence);
+  const selfMean = selfVals.length
+    ? selfVals.reduce((a, b) => a + b, 0) / selfVals.length
+    : 0;
+
   return (
     <details className="rounded-xl border bg-neutral-950 p-4 dark:border-neutral-800">
       <summary className="cursor-pointer text-sm font-semibold text-neutral-300">
@@ -40,22 +45,24 @@ export function ExtractionPanel({ result }: { result: ExtractionResult }) {
           </span>
           <span>
             confidence:{" "}
-            <span className="font-mono">{result.overall_confidence.toFixed(2)}</span>
+            <span className="font-mono">{selfMean.toFixed(2)}</span>
           </span>
         </div>
         <table className="w-full text-left">
+          <thead>
+            <tr className="text-neutral-500">
+              <th className="py-1 pr-3 text-left font-medium">Field</th>
+              <th className="py-1 pr-3 text-left font-medium">Value</th>
+              <th className="py-1 text-left font-medium">Confidence</th>
+            </tr>
+          </thead>
           <tbody>
             {fields.map(([label, value, key]) => (
               <tr key={label} className="border-b border-neutral-800 last:border-0">
                 <td className="py-1 pr-3 text-neutral-400">{label}</td>
                 <td className="py-1 pr-3 font-mono">{value}</td>
-                <td className="py-1 font-mono text-neutral-400">
-                  {key
-                    ? [
-                        `proxy ${result.confidences[key]?.toFixed(2) ?? "-"}`,
-                        `self ${result.self_confidence[key]?.toFixed(2) ?? "-"}`,
-                      ].join(" · ")
-                    : ""}
+                <td className="py-1 pr-3 font-mono text-neutral-400">
+                  {key ? (result.self_confidence[key]?.toFixed(2) ?? "-") : ""}
                 </td>
               </tr>
             ))}

@@ -19,6 +19,20 @@ type Props = {
 };
 
 export function StatusStrip({ events, running }: Props) {
+  const extractResult = events.find((e) => e.step === "extract_result");
+  let selfMean: number | null = null;
+  if (extractResult) {
+    try {
+      const parsed = JSON.parse(extractResult.detail) as {
+        self_confidence?: Record<string, number>;
+      };
+      const vals = Object.values(parsed.self_confidence ?? {});
+      if (vals.length) selfMean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    } catch {
+      selfMean = null;
+    }
+  }
+
   return (
     <div className="rounded-xl border bg-white p-6 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
       <h2 className="mb-4 text-lg font-semibold">Verification status</h2>
@@ -62,7 +76,17 @@ export function StatusStrip({ events, running }: Props) {
               >
                 {STEP_LABELS[step] ?? step}
               </span>
-              {ev?.detail && <span className="ml-auto text-xs text-slate-400 dark:text-neutral-500">{ev.detail}</span>}
+              {(() => {
+                const text =
+                  step === "extract"
+                    ? (selfMean !== null ? `confidence ${selfMean.toFixed(2)}` : "")
+                    : ev?.detail ?? "";
+                return text ? (
+                  <span className="ml-auto text-xs text-slate-400 dark:text-neutral-500">
+                    {text}
+                  </span>
+                ) : null;
+              })()}
             </li>
           );
         })}
