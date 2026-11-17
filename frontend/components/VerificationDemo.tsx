@@ -110,10 +110,8 @@ export default function VerificationDemo() {
       });
       if (!res.ok) throw new Error("Verification failed");
       const { job_id } = await res.json();
-      console.log("[verify] POST /api/verify ->", res.status, { card_id: cardId, job_id });
 
       // 2. Subscribe to the SSE event stream and render each event truthfully.
-      console.log("[verify] opening SSE stream for job", job_id);
       const stream = await fetch(`/api/events/${job_id}`);
       const reader = stream.body!.getReader();
       const decoder = new TextDecoder();
@@ -129,13 +127,6 @@ export default function VerificationDemo() {
           const line = frame.trim();
           if (!line.startsWith("data: ")) continue;
           const event = JSON.parse(line.slice(6)) as PipelineEvent;
-          console.log(
-            "[event]",
-            event.step,
-            event.status,
-            `${event.elapsed_ms}ms`,
-            event.detail
-          );
           setEvents((prev) => [...prev, event]);
           if (event.step === "error") {
             setError(event.detail);
