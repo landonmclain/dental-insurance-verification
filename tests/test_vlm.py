@@ -15,7 +15,7 @@ from insurance_verify.extract import vlm
 def _mock_call(monkeypatch, data: dict):
     monkeypatch.setenv("IV_VISION_MODEL", "openrouter:minicpm-v4.6:1b")
     monkeypatch.setenv("IV_OPENROUTER_API_KEY", "test-key")
-    monkeypatch.setattr(vlm, "_call_openrouter", lambda *a, **k: data)
+    monkeypatch.setattr(vlm, "_call_openrouter", lambda *a, **k: (data, {}))
 
 
 def test_extract_vlm_parses_fields(monkeypatch, tmp_path: Path):
@@ -77,7 +77,7 @@ def test_extract_vlm_routes_openai_prefix(monkeypatch, tmp_path: Path):
             "subscriber_last": "Doe",
             "payer_name": "Ameritas",
             "plan_name": "DENTAL PLAN PLUS",
-        }
+        }, {}
 
     monkeypatch.setattr(vlm, "_call_openai", fake_openai)
     png = tmp_path / "card.png"
@@ -103,7 +103,7 @@ def test_extract_vlm_routes_local_model(monkeypatch, tmp_path: Path):
             "subscriber_last": "Doe",
             "payer_name": "Ameritas",
             "plan_name": "DENTAL PLAN PLUS",
-        }
+        }, {}
 
     monkeypatch.setattr(vlm, "_call_local", fake_local)
     png = tmp_path / "card.png"
@@ -129,7 +129,7 @@ def test_extract_vlm_strips_the_local_prefix(monkeypatch, tmp_path: Path):
             "subscriber_last": "Doe",
             "payer_name": "Ameritas",
             "plan_name": "DENTAL PLAN PLUS",
-        }
+        }, {}
 
     monkeypatch.setattr(vlm, "_call_local", fake_local)
     png = tmp_path / "card.png"

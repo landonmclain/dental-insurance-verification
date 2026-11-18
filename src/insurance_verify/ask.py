@@ -12,8 +12,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from insurance_verify.audit import get_trace_id
 from insurance_verify.benefits import BenefitCatalog, parse_271
 from insurance_verify.config import get_settings
+from insurance_verify.observability import trace_span
 from insurance_verify.summarize.basic import _figure, _money, _pct
 
 _SYSTEM_PROMPT = """You are a dental benefits assistant for a front-desk team. Answer questions
@@ -42,6 +44,11 @@ class AskRequest(BaseModel):
     payer_name: str | None = None
     # Fields read off the card image (payer, plan, group, member, subscriber).
     card: dict | None = None
+    # The run this question belongs to. A follow-up ask reuses the verify request's
+    # trace id and card id, so the answer's span lands in the run's trace, nested
+    # under the card's recorded root span -- not a flat, unrelated request trace.
+    trace_id: str | None = None
+    card_id: str | None = None
 
 
 def _eligibility_status(body: dict) -> str:
@@ -216,19 +223,20 @@ def build_messages(question: str, history: list[AskMessage], context: str) -> li
 
 def _stream_local(messages: list[dict], model: str, url: str):
     """Stream tokens from the local OpenAI-compatible model server."""
-    yield from _stream_openai_completions(
-        url.rstrip("/") + "/chat/completions", messages, model, ""
+    return (
+        yield from _stream_openai_completions(
+            url.rstrip("/") + "/chat/completions", messages, model, ""
+        )
     )
 
 
-def _stream_openai_completions(
-    endpoint: str, messages: list[dict], model: str, api_key: str
-):
+def _stream_openai_completions(endpoint: str, messages: list[dict], model: str, api_key: str):
     """Stream tokens from an OpenAI-compatible chat completions endpoint."""
     payload = {
         "model": model,
         "messages": messages,
         "stream": True,
+        "stream_options": {"include_usage": True},
         "temperature": 0,
     }
     req = urllib.request.Request(
@@ -239,6 +247,7 @@ def _stream_openai_completions(
             "Authorization": f"Bearer {api_key}",
         },
     )
+    usage = {}
     with urllib.request.urlopen(req, timeout=120) as resp:
         for line in resp:
             line = line.decode().strip()
@@ -248,22 +257,29 @@ def _stream_openai_completions(
             if data == "[DONE]":
                 break
             chunk = json.loads(data)
+            if chunk.get("usage") is not None:
+                usage = chunk["usage"]
             delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
             if delta:
                 yield delta
+    return usage
 
 
 def _stream_openrouter(messages: list[dict], model: str, api_key: str):
     """Stream tokens from an OpenRouter chat completion."""
-    yield from _stream_openai_completions(
-        "https://openrouter.ai/api/v1/chat/completions", messages, model, api_key
+    return (
+        yield from _stream_openai_completions(
+            "https://openrouter.ai/api/v1/chat/completions", messages, model, api_key
+        )
     )
 
 
 def _stream_openai(messages: list[dict], model: str, api_key: str):
     """Stream tokens from an OpenAI chat completion."""
-    yield from _stream_openai_completions(
-        "https://api.openai.com/v1/chat/completions", messages, model, api_key
+    return (
+        yield from _stream_openai_completions(
+            "https://api.openai.com/v1/chat/completions", messages, model, api_key
+        )
     )
 
 
@@ -272,26 +288,33 @@ def _stream(messages: list[dict]):
     settings = get_settings()
     model = settings.ask_model
     if model.startswith("openrouter:"):
-        yield from _stream_openrouter(
-            messages, model.removeprefix("openrouter:"), settings.openrouter_api_key
+        return (
+            yield from _stream_openrouter(
+                messages, model.removeprefix("openrouter:"), settings.openrouter_api_key
+            )
         )
     elif model.startswith("openai:"):
-        yield from _stream_openai(
-            messages, model.removeprefix("openai:"), settings.openai_api_key
+        return (
+            yield from _stream_openai(
+                messages, model.removeprefix("openai:"), settings.openai_api_key
+            )
         )
     elif model.startswith("local:"):
-        yield from _stream_local(
-            messages, model.removeprefix("local:"), settings.local_url
+        return (
+            yield from _stream_local(messages, model.removeprefix("local:"), settings.local_url)
         )
     else:
-        yield from _stream_local(messages, model, settings.local_url)
+        return (yield from _stream_local(messages, model, settings.local_url))
 
 
-def stream_answer(req: AskRequest):
+def stream_answer(req: AskRequest, parent_span_id: int | None = None):
     """Async generator of SSE events for one grounded answer.
 
     Yields ``{"type": "token", "content": ...}`` frames as the model streams,
     then a ``{"type": "done"}`` frame, or ``{"type": "error", ...}`` on failure.
+
+    ``parent_span_id`` is the card run's recorded root span. The ask nests under
+    it, so the Q&A lands in the run's tree (keyed by card in the broker).
     """
     try:
         catalog = parse_271(req.raw_271)
@@ -302,8 +325,43 @@ def stream_answer(req: AskRequest):
     context = build_context(catalog, req.raw_271, req.payer_name, req.card)
     messages = build_messages(req.question, req.history, context)
     try:
-        for token in _stream(messages):
-            yield {"type": "token", "content": token}
+        answer = ""
+        stream = _stream(messages)
+        with trace_span(
+            get_trace_id(),
+            "model.ask",
+            parent_span_id=parent_span_id,
+            **{
+                "langfuse.observation.type": "GENERATION",
+                "langfuse.observation.input": messages,
+                "langfuse.session.id": req.card_id,
+            },
+        ) as span:
+            while True:
+                try:
+                    token = next(stream)
+                except StopIteration as stop:
+                    usage = stop.value or {}
+                    break
+                answer += token
+                yield {"type": "token", "content": token}
+            span.set_attribute("langfuse.observation.output", json.dumps(answer))
+            span.set_attribute(
+                "langfuse.observation.usage_details",
+                json.dumps(
+                    {
+                        "input": usage.get("prompt_tokens"),
+                        "output": usage.get("completion_tokens"),
+                        "total": usage.get("total_tokens"),
+                    }
+                )
+                if usage
+                else "{}",
+            )
+            span.set_attribute(
+                "langfuse.observation.cost_details",
+                json.dumps({"total": usage["cost"]} if usage.get("cost") is not None else {}),
+            )
         yield {"type": "done"}
     except Exception as exc:  # noqa: BLE001 - surface any failure to the client
         yield {"type": "error", "message": str(exc)}

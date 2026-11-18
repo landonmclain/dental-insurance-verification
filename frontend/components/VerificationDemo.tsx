@@ -82,6 +82,11 @@ export default function VerificationDemo() {
   const [error, setError] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [runId, setRunId] = useState(0);
+  // The card submitted for the current run. The ask drawer sends it so the
+  // backend can look up this run's OTel trace + recorded root in the broker and
+  // nest the model.ask span under the run -- a card id the run tree already keys
+  // its session by, so the ask joins that tree and its session.
+  const [activeCardId, setActiveCardId] = useState<string | null>(null);
   // Server-driven feature flags: the ask chat is not available in mock mode.
   const [askEnabled, setAskEnabled] = useState(true);
 
@@ -100,6 +105,7 @@ export default function VerificationDemo() {
     setError(null);
     setAskOpen(false);
     setRunId((n) => n + 1);
+    setActiveCardId(cardId);
 
     try {
       // 1. Start the pipeline on the chosen sample card, get a job id.
@@ -207,6 +213,7 @@ export default function VerificationDemo() {
           scopeLabel={extraction?.card.payer_name}
           payerName={extraction?.card.payer_name}
           card={extraction?.card}
+          cardId={activeCardId}
           raw271={summary?.raw_response}
         />
       )}

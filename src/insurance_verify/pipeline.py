@@ -9,7 +9,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from insurance_verify.config import get_settings
+from opentelemetry.trace import StatusCode
+
+from insurance_verify.audit import get_audit_log, get_card_id, get_trace_id
+from insurance_verify.config import get_audit_settings, get_settings
+from insurance_verify.observability import root_span, trace_span
 from insurance_verify.schemas.card import CardFields, ExtractionResult
 from insurance_verify.schemas.eligibility import (
     EligibilityRequest270,
@@ -45,6 +49,11 @@ class Pipeline:
     def __init__(self, emit: EventCallback = _noop):
         self._emit = emit
         self._start = time.monotonic()
+        # The recorded root span's 64-bit id and the OTel-minted trace id, captured
+        # when the run's root opens. A follow-up ask nests its span under that root
+        # in that trace, keyed by card in the broker.
+        self._root_span_id: int | None = None
+        self._otel_trace_id: str | None = None
 
     def _event(self, step: str, status: str, detail: str = "") -> None:
         self._emit(
@@ -56,50 +65,192 @@ class Pipeline:
             }
         )
 
+    def _record(
+        self,
+        step: str,
+        status: str,
+        request: str,
+        response: str,
+        duration_ms: int,
+        level: str | None = None,
+        status_message: str | None = None,
+    ) -> None:
+        """One stage = one span nested under the request's audit trace id, plus one
+        ``pipeline.stage`` audit line. Both carry the SAME W3C trace id, so the raw
+        line and the Langfuse trace are one trace. A stage with no model call is a
+        plain SPAN; its input/output columns are the exact strings the stage saw.
+
+        ``level`` marks a Langfuse observation level (WARNING/ERROR). A scope
+        mismatch -- a medical plan run by the dental tool -- is WARNING: the card
+        parsed and the 271 returned, so the run is not a failure. Langfuse renders
+        WARNING as a yellow badge, ERROR (the hard validate gate) as red.
+        """
+        settings = get_audit_settings()
+        audit = get_audit_log(settings.audit_path, settings.audit_key)
+        attrs = {
+            "langfuse.observation.type": "SPAN",
+            "langfuse.observation.input": request,
+            "langfuse.observation.output": response,
+            "langfuse.observation.metadata.step": step,
+            "langfuse.session.id": get_card_id(),
+        }
+        if level:
+            attrs["langfuse.observation.level"] = level
+            if status_message:
+                attrs["langfuse.observation.status_message"] = status_message
+        # Nest under the CURRENT root span -- the run's pipeline.run root, opened
+        # by root_span(new_trace=True) as the current context. trace_span with a
+        # null trace_id parents the span to the current context, so the stage joins
+        # the run's tree for free (OTel parents a child by the current span, no
+        # synthesized/phantom parent needed).
+        with trace_span(None, f"pipeline.stage {step}", **attrs) as span:
+            if status == "error":
+                span.set_status(StatusCode.ERROR, response)
+        audit.log(
+            "pipeline.stage",
+            step,
+            status=status,
+            duration_ms=duration_ms,
+            detail={"step": step},
+            request=request,
+            response=response,
+        )
+
     def run(self, image_path: str | Path) -> BenefitSummary:
-        """Run the full pipeline on a card image and return a benefit summary."""
+        """Run the full pipeline on a card image and return a benefit summary.
+
+        Each stage writes one ``pipeline.stage`` audit line and one span nested
+        under the request's trace id, carrying the exact strings the stage saw as
+        its Langfuse input/output columns.
+        """
         self._start = time.monotonic()
 
-        # 1. Extract
-        self._event("extract", "started", "Reading card")
-        result = self._extract(image_path)
-        self._event("extract", "done", f"confidence: {result.overall_confidence:.2f}")
-        self._event("extract_result", "done", result.model_dump_json())
-
-        # 2. Validate - hard gate: required fields must be present and usable
-        # before any request is built or sent. An unreadable card halts here.
-        self._event("validate", "started", "Checking fields")
-        validated = self._validate(result)
-        self._event("validate", "done", "Fields OK" if validated else "Needs review")
-        if not validated:
-            fields = self._missing_fields(result)
-            if len(fields) == 1:
-                clause = f"the {fields[0]} could not be read"
-            else:
-                clause = " and ".join(fields) + " could not be read"
-            raise CardUnreadableError(
-                f"Card unreadable - {clause}. "
-                "Capture a clearer, well-lit photo of the card. "
-                "No eligibility request was sent."
+        # Root span for this card run: a genuine OTel root -- opened on an empty
+        # context, so it has NO parent. Langfuse's preview UI flags root-ness from
+        # parentObservationId IS NULL, so a null-parented root is the one way to
+        # get "Is Root Observation = true". A custom trace id cannot be pinned to a
+        # null-parented root (seeding a trace id needs a phantom parent, which is
+        # what the #12896 root-flag bug comes from), so the card+time hash the
+        # verify mint produced lives as trace metadata, not as the OTel trace id:
+        # the audit line -- whose trace_id IS that hash -- ties to this Langfuse
+        # trace via audit.trace_id == trace metadata.run_id. Stage and model spans
+        # run INSIDE this context, so they nest under the current root for free.
+        # The root closes at the run's end. This is the reusable pattern: open the
+        # root via root_span(new_trace=True), nest children via trace_span(None,..).
+        with root_span(
+            "pipeline.run",
+            new_trace=True,
+            **{
+                "langfuse.observation.type": "SPAN",
+                "langfuse.observation.input": str(image_path),
+                "langfuse.session.id": get_card_id(),
+                "langfuse.trace.metadata.run_id": get_trace_id(),
+            },
+        ) as root:
+            ctx = root.get_span_context()
+            # The OTel-minted trace id (32-hex) + recorded root span id. A
+            # follow-up ask nests under this root in this trace, keyed by card in
+            # the broker.
+            self._root_span_id = ctx.span_id
+            self._otel_trace_id = format(ctx.trace_id, "016x")
+            self._event(
+                "root",
+                "done",
+                json.dumps({"span_id": self._root_span_id, "trace_id": self._otel_trace_id}),
             )
 
-        # 3. Build 270
-        self._event("270", "started", "Building eligibility request")
-        request = self._build_270(result.card)
-        self._event("270", "done", f"payer: {request.payer_id or 'unknown'}")
+            # 1. Extract
+            self._event("extract", "started", "Reading card")
+            t0 = time.monotonic()
+            result = self._extract(image_path)
+            self._record(
+                "extract",
+                "ok",
+                str(image_path),
+                result.model_dump_json(),
+                int((time.monotonic() - t0) * 1000),
+            )
+            self._event("extract", "done", f"confidence: {result.overall_confidence:.2f}")
+            self._event("extract_result", "done", result.model_dump_json())
 
-        # 4. Eligibility call
-        self._event("eligibility", "started", "Sending for verification")
-        response = self._check_eligibility(request)
-        self._event("eligibility", "done", f"status: {response.status}")
+            # 2. Validate - hard gate: required fields must be present and usable
+            # before any request is built or sent. An unreadable card halts here.
+            self._event("validate", "started", "Checking fields")
+            t0 = time.monotonic()
+            validated = self._validate(result)
+            fields = self._missing_fields(result)
+            self._record(
+                "validate",
+                "ok" if validated else "error",
+                result.model_dump_json(),
+                "Fields OK" if validated else "Needs review",
+                int((time.monotonic() - t0) * 1000),
+            )
+            if not validated:
+                if len(fields) == 1:
+                    clause = f"the {fields[0]} could not be read"
+                else:
+                    clause = " and ".join(fields) + " could not be read"
+                raise CardUnreadableError(
+                    f"Card unreadable - {clause}. "
+                    "Capture a clearer, well-lit photo of the card. "
+                    "No eligibility request was sent."
+                )
+            # Gate passed: mark validate complete. The UI marks a step done only on
+            # its 'done' event, so the success path must emit one -- without it the
+            # validate box spins into the next stage. Detail matches the _record
+            # response so the row shows 'Fields OK'.
+            self._event("validate", "done", "Fields OK")
 
-        # 5. Summarize
-        self._event("summarize", "started", "Writing benefit summary")
-        summary = self._summarize(response)
-        self._event("summarize", "done", "Summary ready")
+            # 3. Build 270
+            self._event("270", "started", "Building eligibility request")
+            t0 = time.monotonic()
+            request = self._build_270(result.card)
+            self._record(
+                "270",
+                "ok",
+                result.card.model_dump_json(),
+                request.model_dump_json(),
+                int((time.monotonic() - t0) * 1000),
+            )
+            self._event("270", "done", f"payer: {request.payer_id or 'unknown'}")
 
-        self._event("done", "done", "Verification complete")
-        return summary
+            # 4. Eligibility call
+            self._event("eligibility", "started", "Sending for verification")
+            t0 = time.monotonic()
+            response = self._check_eligibility(request)
+            self._record(
+                "eligibility",
+                "ok",
+                request.model_dump_json(),
+                response.model_dump_json(),
+                int((time.monotonic() - t0) * 1000),
+            )
+            self._event("eligibility", "done", f"status: {response.status}")
+
+            # 5. Summarize
+            self._event("summarize", "started", "Writing benefit summary")
+            t0 = time.monotonic()
+            summary = self._summarize(response)
+            # A medical plan is a scope mismatch, not a failure: the dental tool
+            # ran a real 271 against a medical card. Flag the summarize span
+            # WARNING (not ERROR) so Langfuse surfaces it without halting the run.
+            medical = summary.coverage_type == "Medical"
+            self._record(
+                "summarize",
+                "ok",
+                response.model_dump_json(),
+                summary.model_dump_json(),
+                int((time.monotonic() - t0) * 1000),
+                level="WARNING" if medical else None,
+                status_message=(
+                    "Medical coverage - dental verification out of scope" if medical else None
+                ),
+            )
+            self._event("summarize", "done", "Summary ready")
+
+            self._event("done", "done", "Verification complete")
+            return summary
 
     # Step implementations, selected by tier
 

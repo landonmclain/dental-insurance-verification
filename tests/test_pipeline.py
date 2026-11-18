@@ -44,8 +44,9 @@ def test_run_emits_events_in_order(tmp_path: Path):
     run_pipeline(png, emit=events.append)
 
     steps = [e["step"] for e in events]
-    # Each step emits started + done, so expect pairs in order.
-    assert steps[0] == "extract"
+    # The run opens by recording its OTel trace + root span, so 'root' is first;
+    # each stage then emits started + done, so expect pairs in order.
+    assert steps[0] == "root"
     assert "validate" in steps
     assert "270" in steps
     assert "eligibility" in steps
@@ -56,7 +57,15 @@ def test_run_emits_events_in_order(tmp_path: Path):
     for s in steps:
         if s != "done" and (not order or order[-1] != s):
             order.append(s)
-    assert order == ["extract", "extract_result", "validate", "270", "eligibility", "summarize"]
+    assert order == [
+        "root",
+        "extract",
+        "extract_result",
+        "validate",
+        "270",
+        "eligibility",
+        "summarize",
+    ]
 
 
 def test_run_returns_benefit_summary(tmp_path: Path):
@@ -148,8 +157,12 @@ def test_run_halts_on_unreadable_card_before_stedi(tmp_path: Path, monkeypatch: 
     def fake_stedi(request):
         calls.append(request)
         return EligibilityResponse271(
-            trace_number="X", subscriber=request.subscriber, status="active",
-            benefits=[], raw="{}", x12="",
+            trace_number="X",
+            subscriber=request.subscriber,
+            status="active",
+            benefits=[],
+            raw="{}",
+            x12="",
         )
 
     monkeypatch.setenv("IV_MODE", "live")
@@ -247,3 +260,56 @@ def test_summarize_returns_summary():
     summary = Pipeline()._summarize(resp)
     assert isinstance(summary, BenefitSummary)
     assert summary.headline
+
+
+class _FakeSpan:
+    """Stand-in for the OTel span a stage opens; records nothing, just needs to
+    absorb the set_status/set_attribute calls the pipeline makes."""
+
+    def set_status(self, *a, **k):
+        pass
+
+    def set_attribute(self, *a, **k):
+        pass
+
+
+def _record_spans(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    """Swap pipeline's trace_span for a recorder, so tests read the Langfuse
+    level a stage span is marked with, with no tracer provider. Returns the list
+    of (span_name, attributes) the run opened."""
+    from contextlib import contextmanager
+
+    opened: list[tuple[str, dict]] = []
+
+    @contextmanager
+    def fake(trace_id, name, parent_span_id=None, **attrs):
+        opened.append((name, attrs))
+        yield _FakeSpan()
+
+    monkeypatch.setattr("insurance_verify.pipeline.trace_span", fake)
+    return opened
+
+
+def test_medical_card_marks_summarize_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A medical plan run by the dental tool is a scope mismatch, not a failure.
+    The 271 for payer 61101 is medical, so the summarize span is flagged WARNING
+    with a dental-out-of-scope status message."""
+    png = _make_gt(tmp_path, member_id="HUMANA123", payer_id="61101")
+    spans = _record_spans(monkeypatch)
+    Pipeline().run(png)
+
+    stage = next((a for n, a in spans if n == "pipeline.stage summarize"), None)
+    assert stage is not None, "the summarize stage span must be recorded"
+    assert stage["langfuse.observation.level"] == "WARNING"
+    msg = stage["langfuse.observation.status_message"]
+    assert "dental" in msg.lower()
+
+
+def test_dental_card_summarize_has_no_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A dental plan is in scope, so the summarize span carries no WARNING level."""
+    png = _make_gt(tmp_path, member_id="007007007", payer_id="AMTAS00425")
+    spans = _record_spans(monkeypatch)
+    Pipeline().run(png)
+
+    stage = next((a for n, a in spans if n == "pipeline.stage summarize"), None)
+    assert "langfuse.observation.level" not in stage

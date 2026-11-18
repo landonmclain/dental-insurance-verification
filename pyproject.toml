@@ -11,6 +11,11 @@ dependencies = [
     "fastapi>=0.110",
     "python-dotenv>=1.0",
     "uvicorn[standard]>=0.29",
+    # OpenTelemetry: spans ship over OTLP to a collector; Langfuse accepts OTLP
+    # directly. Tracing is env-gated (IV_OTEL_EXPORT_ENDPOINT + LANGFUSE keys), so
+    # a shipped demo with no keys emits nothing and traces stay on the machine.
+    "opentelemetry-sdk>=1.24",
+    "opentelemetry-exporter-otlp-proto-http>=1.24",
 ]
 
 [project.optional-dependencies]

@@ -22,6 +22,7 @@ export function AskDrawer({
   raw271,
   payerName,
   card,
+  cardId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -30,6 +31,10 @@ export function AskDrawer({
   raw271?: string;
   payerName?: string;
   card?: Record<string, unknown>;
+  // The card id of the current run. Sent on every ask so the backend resolves
+  // this run's OTel trace + recorded root in the broker and nests model.ask
+  // under the run -- the ask joins the run tree's session, not a flat trace.
+  cardId?: string | null;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -65,6 +70,7 @@ export function AskDrawer({
           raw_271: raw271,
           payer_name: payerName,
           card,
+          card_id: cardId,
         }),
       });
       if (!res.ok || !res.body) throw new Error("Ask failed");

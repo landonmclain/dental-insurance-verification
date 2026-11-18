@@ -13,7 +13,9 @@ import re
 import urllib.request
 from pathlib import Path
 
+from insurance_verify.audit import get_card_id
 from insurance_verify.config import get_settings
+from insurance_verify.observability import trace_span
 from insurance_verify.schemas.card import CardFields, ExtractionResult
 from synth.payers import get_payer
 
@@ -35,11 +37,9 @@ fields and return ONLY a JSON object (no markdown, no prose) with these keys:
 Return valid JSON only."""
 
 
-def _call_local(image_path: str | Path, model: str, url: str) -> dict:
+def _call_local(image_path: str | Path, model: str, url: str) -> tuple[dict, dict]:
     """Send the image to the local OpenAI-compatible server and return parsed JSON."""
-    return _call_openai_completions(
-        url.rstrip("/") + "/chat/completions", image_path, model, ""
-    )
+    return _call_openai_completions(url.rstrip("/") + "/chat/completions", image_path, model, "")
 
 
 def _mime(path: Path) -> str:
@@ -54,7 +54,7 @@ def _mime(path: Path) -> str:
 
 def _call_openai_completions(
     endpoint: str, image_path: str | Path, model: str, api_key: str
-) -> dict:
+) -> tuple[dict, dict]:
     """Send the image to an OpenAI-compatible chat endpoint and return parsed JSON."""
     path = Path(image_path)
     img = base64.b64encode(path.read_bytes()).decode()
@@ -87,17 +87,17 @@ def _call_openai_completions(
     content = body["choices"][0]["message"]["content"]
     # Strip markdown code fences if the model wraps the JSON.
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
-    return json.loads(content)
+    return json.loads(content), body.get("usage") or {}
 
 
-def _call_openrouter(image_path: str | Path, model: str, api_key: str) -> dict:
+def _call_openrouter(image_path: str | Path, model: str, api_key: str) -> tuple[dict, dict]:
     """Send the image to OpenRouter and return the parsed JSON response."""
     return _call_openai_completions(
         "https://openrouter.ai/api/v1/chat/completions", image_path, model, api_key
     )
 
 
-def _call_openai(image_path: str | Path, model: str, api_key: str) -> dict:
+def _call_openai(image_path: str | Path, model: str, api_key: str) -> tuple[dict, dict]:
     """Send the image to OpenAI and return the parsed JSON response."""
     return _call_openai_completions(
         "https://api.openai.com/v1/chat/completions", image_path, model, api_key
@@ -140,15 +140,53 @@ def extract_vlm(image_path: str | Path) -> ExtractionResult:
     settings = get_settings()
     model = settings.vision_model
     if model.startswith("openrouter:"):
-        data = _call_openrouter(
-            image_path, model.removeprefix("openrouter:"), settings.openrouter_api_key
-        )
+        model_name = model.removeprefix("openrouter:")
+
+        def call():
+            return _call_openrouter(image_path, model_name, settings.openrouter_api_key)
     elif model.startswith("openai:"):
-        data = _call_openai(
-            image_path, model.removeprefix("openai:"), settings.openai_api_key
-        )
+        model_name = model.removeprefix("openai:")
+
+        def call():
+            return _call_openai(image_path, model_name, settings.openai_api_key)
     else:
-        data = _call_local(image_path, model.removeprefix("local:"), settings.local_url)
+        model_name = model.removeprefix("local:")
+
+        def call():
+            return _call_local(image_path, model_name, settings.local_url)
+
+    # Nest under the CURRENT root span (the run's pipeline.run root, opened by
+    # root_span(new_trace=True) as the current context). The vlm call runs inside
+    # that context, so a null trace_id parents this span to the current span --
+    # it joins the run's tree for free, no phantom parent.
+    with trace_span(
+        None,
+        "model.call vlm",
+        **{
+            "langfuse.observation.type": "GENERATION",
+            "langfuse.observation.model": model_name,
+            "langfuse.observation.input": _PROMPT,
+            "langfuse.session.id": get_card_id(),
+        },
+    ) as span:
+        data, usage = call()
+        span.set_attribute("langfuse.observation.output", json.dumps(data))
+        span.set_attribute(
+            "langfuse.observation.usage_details",
+            json.dumps(
+                {
+                    "input": usage.get("prompt_tokens"),
+                    "output": usage.get("completion_tokens"),
+                    "total": usage.get("total_tokens"),
+                }
+            )
+            if usage
+            else "{}",
+        )
+        span.set_attribute(
+            "langfuse.observation.cost_details",
+            json.dumps({"total": usage["cost"]} if usage.get("cost") is not None else {}),
+        )
     card = CardFields(
         member_id=str(data.get("member_id", "") or ""),
         # The model sometimes returns "group" instead of "group_id".
