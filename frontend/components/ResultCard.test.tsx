@@ -13,6 +13,8 @@ const activeSummary: BenefitSummary = {
     { name: "Cleanings", value: "2 per year" },
     { name: "Preventive coverage", value: "100%" },
   ],
+  benefit_lines: [],
+  non_covered: [],
   missing: ["Waiting periods"],
   headline: "Jane Doe is ACTIVE with dental coverage.",
 };
