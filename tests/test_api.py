@@ -19,6 +19,11 @@ def _audit_lines(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def _http_lines(path: Path) -> list[dict]:
+    """The middleware's http.request lines only."""
+    return [line for line in _audit_lines(path) if line["category"] == "http.request"]
+
+
 def test_health():
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -80,7 +85,7 @@ def test_request_logged_as_http_request(tmp_path, monkeypatch):
     monkeypatch.setenv("IV_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
     resp = client.get("/health")
     assert resp.status_code == 200
-    http_lines = [l for l in _audit_lines(tmp_path / "audit.jsonl") if l["category"] == "http.request"]
+    http_lines = _http_lines(tmp_path / "audit.jsonl")
     assert len(http_lines) == 1
     line = http_lines[0]
     assert line["action"] == "GET /health"
@@ -95,7 +100,7 @@ def test_request_logs_refused_for_404(tmp_path, monkeypatch):
     monkeypatch.setenv("IV_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
     resp = client.post("/verify", json={"card_id": "card_9999"})
     assert resp.status_code == 404
-    http_lines = [l for l in _audit_lines(tmp_path / "audit.jsonl") if l["category"] == "http.request"]
+    http_lines = _http_lines(tmp_path / "audit.jsonl")
     assert len(http_lines) == 1
     assert http_lines[0]["status"] == "refused"
     assert http_lines[0]["detail"]["status_code"] == 404
