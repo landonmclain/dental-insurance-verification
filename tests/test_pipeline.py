@@ -192,6 +192,7 @@ def test_halts_message_names_member_id(tmp_path: Path, monkeypatch: pytest.Monke
     def _extract(self, image_path):
         return ExtractionResult(
             card=CardFields(member_id="", payer_id="AMTAS00425"),
+            self_confidence={"payer_id": 0.95},
             overall_confidence=0.125,
             tier="vlm",
         )
@@ -212,6 +213,7 @@ def test_halts_message_names_payer(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     def _extract(self, image_path):
         return ExtractionResult(
             card=CardFields(member_id="123456789", payer_id=None),
+            self_confidence={"member_id": 0.95},
             overall_confidence=0.125,
             tier="vlm",
         )
@@ -313,3 +315,90 @@ def test_dental_card_summarize_has_no_warning(tmp_path: Path, monkeypatch: pytes
 
     stage = next((a for n, a in spans if n == "pipeline.stage summarize"), None)
     assert "langfuse.observation.level" not in stage
+
+
+# --- per-field confidence gate ----------------------------------------------------
+
+
+def _vlm_read(member_conf: float | None = 0.95, payer_conf: float | None = 0.95):
+    conf = {"member_id": member_conf, "payer_id": payer_conf, "subscriber_first": 1.0}
+    return ExtractionResult(
+        card=CardFields(member_id="404404404", payer_id="52133"),
+        self_confidence={k: v for k, v in conf.items() if v is not None},
+        overall_confidence=0.95,  # the format check is happy: the ID is well-formed
+        tier="vlm",
+    )
+
+
+def test_gate_halts_on_doubted_member_id_before_stedi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The OCR eval's failure case: a thumb over the member ID, the model invents
+    a well-formed ID and rates it 0.3. Present and the right length, so only the
+    per-field confidence floor stops it -- before Stedi is called."""
+    png = _make_gt(tmp_path)
+    calls = []
+    monkeypatch.setenv("IV_MODE", "live")
+    monkeypatch.setattr(
+        "insurance_verify.eligibility.stedi.check_eligibility", lambda r: calls.append(r)
+    )
+    monkeypatch.setattr(Pipeline, "_extract", lambda self, p: _vlm_read(member_conf=0.3))
+    with pytest.raises(CardUnreadableError) as exc:
+        Pipeline().run(png)
+    msg = str(exc.value)
+    assert "member ID could not be read confidently (confidence 0.30, minimum 0.50)" in msg
+    assert "payer" not in msg
+    assert calls == []
+
+
+def test_gate_names_doubted_payer():
+    p = Pipeline()
+    result = _vlm_read(payer_conf=0.2)
+    assert p._validate(result) is False
+    assert result.needs_review is True
+    clause = p._halt_clause(p._missing_fields(result), p._low_confidence_fields(result))
+    assert clause == "the payer could not be read confidently (confidence 0.20, minimum 0.50)"
+
+
+def test_gate_fails_closed_without_confidence():
+    """A model that reports no confidence for a required field is not trusted."""
+    p = Pipeline()
+    result = _vlm_read(member_conf=None)
+    assert p._validate(result) is False
+    assert p._low_confidence_fields(result) == [("member ID", None)]
+    clause = p._halt_clause([], p._low_confidence_fields(result))
+    assert "no confidence reported" in clause
+
+
+def test_gate_passes_at_the_floor():
+    # The low-light card read the payer right at 0.5: the floor is inclusive.
+    assert Pipeline()._validate(_vlm_read(payer_conf=0.5)) is True
+
+
+def test_gate_floor_is_configurable(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("IV_FIELD_CONFIDENCE_MIN", "0.9")
+    assert Pipeline()._validate(_vlm_read(member_conf=0.8)) is False
+    monkeypatch.setenv("IV_FIELD_CONFIDENCE_MIN", "0.7")
+    assert Pipeline()._validate(_vlm_read(member_conf=0.8)) is True
+
+
+def test_gate_reports_missing_and_doubted_together():
+    p = Pipeline()
+    result = ExtractionResult(
+        card=CardFields(member_id="", payer_id="52133"),
+        self_confidence={"payer_id": 0.1},
+        tier="vlm",
+    )
+    clause = p._halt_clause(p._missing_fields(result), p._low_confidence_fields(result))
+    assert clause == (
+        "the member ID could not be read and the payer could not be read confidently "
+        "(confidence 0.10, minimum 0.50)"
+    )
+
+
+def test_gate_ignores_confidence_for_mock_reads():
+    """The mock tier reads the answer key and reports no self-confidence."""
+    result = ExtractionResult(
+        card=CardFields(member_id="404404404", payer_id="52133"), tier="ocr"
+    )
+    assert Pipeline()._validate(result) is True

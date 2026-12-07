@@ -199,6 +199,8 @@ def extract_vlm(image_path: str | Path) -> ExtractionResult:
         self_confidence=self_confidence,
         overall_confidence=overall,
         tier="vlm",
-        needs_review=overall < settings.confidence_threshold,
+        # The pipeline's validation gate decides review (per-field confidence on
+        # the required fields), not this card-level mean.
+        needs_review=False,
         raw_text=json.dumps(data),
     )

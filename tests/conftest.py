@@ -12,6 +12,8 @@ append there, so test traffic never lands in the demo's ``data/state`` stream.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 # Every env var .env introduces (see .env.example). Cleared per test.
@@ -26,7 +28,7 @@ _ENV_VARS = (
     "OPENAI_API_KEY",
     "STEDI_API_KEY",
     "IV_DATA_DIR",
-    "IV_CONFIDENCE_THRESHOLD",
+    "IV_FIELD_CONFIDENCE_MIN",
 )
 
 

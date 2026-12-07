@@ -225,6 +225,8 @@ def test_live_mode_calls_real_stedi(monkeypatch: pytest.MonkeyPatch):
             "subscriber_last": "Nguyen",
             "payer_name": "Delta Dental",
             "plan_name": "PPO Standard",
+            # A clear read: the gate's per-field confidence floor passes.
+            "confidence": {"member_id": 0.95, "payer_id": 0.95},
         }, {}
 
     monkeypatch.setattr("insurance_verify.eligibility.stedi.check_eligibility", fake_stedi)

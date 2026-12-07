@@ -53,9 +53,12 @@ class Settings:
         default_factory=lambda: os.getenv("IV_LOCAL_URL", "http://localhost:11434/v1")
     )
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("IV_DATA_DIR", "synth/output")))
-    # Confidence below which a card is flagged for human review
-    confidence_threshold: float = field(
-        default_factory=lambda: float(os.getenv("IV_CONFIDENCE_THRESHOLD", "0.7"))
+    # The validation gate's per-field floor: a model read whose self-reported
+    # confidence in the member ID or the payer ID is below this halts before any
+    # 270 is sent. 0.5 is the value the OCR eval supports ("OCR evals" in README.md);
+    # re-check it with the eval when the vision model changes.
+    field_confidence_min: float = field(
+        default_factory=lambda: float(os.getenv("IV_FIELD_CONFIDENCE_MIN", "0.5"))
     )
     # The canonical audit stream: one append-only JSONL file, every server action.
     # Lives under the gitignored state directory, so clearing the demo clears it.
