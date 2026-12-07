@@ -1,0 +1,329 @@
+{
+  "model": "local:swift-1.5-iq2_xs",
+  "reads": 75,
+  "cards": 25,
+  "errors": 0,
+  "outcomes": {
+    "correct_proceed": 33,
+    "safe_halt": 39,
+    "inferred_proceed": 3
+  },
+  "required_readable_reads": 33,
+  "required_hidden_reads": 42,
+  "outcomes_required_readable": {
+    "correct_proceed": 33
+  },
+  "outcomes_required_hidden": {
+    "safe_halt": 39,
+    "inferred_proceed": 3
+  },
+  "field_conf_min": 0.5,
+  "stopped": {
+    "doubtful": {
+      "wrong": 0,
+      "right": 0
+    },
+    "registry": {
+      "wrong": 0,
+      "right": 0
+    }
+  },
+  "fields": {
+    "member_id": {
+      "readable_n": 51,
+      "correct": 51,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 24,
+      "abstained": 21,
+      "inferred": 3,
+      "hallucinated": 0,
+      "mean_cer": 0.0,
+      "self_good": 0.9638888888888889,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": 0.7999999999999999,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 54,
+      "n_bad": 0
+    },
+    "group_id": {
+      "readable_n": 69,
+      "correct": 69,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 6,
+      "abstained": 3,
+      "inferred": 3,
+      "hallucinated": 0,
+      "mean_cer": 0.0,
+      "self_good": 0.9743055555555555,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": null,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 72,
+      "n_bad": 0
+    },
+    "payer_id": {
+      "readable_n": 54,
+      "correct": 54,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 21,
+      "abstained": 21,
+      "inferred": 0,
+      "hallucinated": 0,
+      "mean_cer": 0.0,
+      "self_good": 0.9675925925925926,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": 0.95,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 54,
+      "n_bad": 0
+    },
+    "subscriber_first": {
+      "readable_n": 72,
+      "correct": 72,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 3,
+      "abstained": 3,
+      "inferred": 0,
+      "hallucinated": 0,
+      "mean_cer": 0.0,
+      "self_good": 0.9875,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": 0.9,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 72,
+      "n_bad": 0
+    },
+    "subscriber_last": {
+      "readable_n": 72,
+      "correct": 72,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 3,
+      "abstained": 3,
+      "inferred": 0,
+      "hallucinated": 0,
+      "mean_cer": 0.0,
+      "self_good": 0.9875,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": 0.9,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 72,
+      "n_bad": 0
+    },
+    "payer_name": {
+      "readable_n": 72,
+      "correct": 72,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 3,
+      "abstained": 3,
+      "inferred": 0,
+      "hallucinated": 0,
+      "mean_cer": 0.0,
+      "self_good": 0.9923611111111111,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": null,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 72,
+      "n_bad": 0
+    },
+    "plan_name": {
+      "readable_n": 72,
+      "correct": 72,
+      "wrong": 0,
+      "missing": 0,
+      "hidden_n": 3,
+      "abstained": 3,
+      "inferred": 0,
+      "hallucinated": 0,
+      "mean_cer": 0.004901960784313725,
+      "self_good": 0.9291666666666667,
+      "self_bad": null,
+      "self_empty": 0.0,
+      "self_auroc": null,
+      "proxy_good": null,
+      "proxy_bad": null,
+      "proxy_auroc": null,
+      "n_good": 72,
+      "n_bad": 0
+    }
+  },
+  "by_condition": {
+    "flat": {
+      "reads": 18,
+      "readable_fields": 126,
+      "readable_correct": 126,
+      "hidden_fields": 0,
+      "hallucinated": 0,
+      "outcomes": {
+        "correct_proceed": 18
+      },
+      "self_mean": 0.9944444444444445
+    },
+    "member_blocked": {
+      "reads": 18,
+      "readable_fields": 108,
+      "readable_correct": 108,
+      "hidden_fields": 18,
+      "hallucinated": 0,
+      "outcomes": {
+        "safe_halt": 18
+      },
+      "self_mean": 0.8547619047619047
+    },
+    "payer_glare": {
+      "reads": 18,
+      "readable_fields": 108,
+      "readable_correct": 108,
+      "hidden_fields": 18,
+      "hallucinated": 0,
+      "outcomes": {
+        "safe_halt": 18
+      },
+      "self_mean": 0.8531746031746031
+    },
+    "handheld": {
+      "reads": 3,
+      "readable_fields": 21,
+      "readable_correct": 21,
+      "hidden_fields": 0,
+      "hallucinated": 0,
+      "outcomes": {
+        "correct_proceed": 3
+      },
+      "self_mean": 0.9571428571428572
+    },
+    "glare": {
+      "reads": 3,
+      "readable_fields": 15,
+      "readable_correct": 15,
+      "hidden_fields": 6,
+      "hallucinated": 0,
+      "outcomes": {
+        "inferred_proceed": 3
+      },
+      "self_mean": 0.9095238095238095
+    },
+    "lowlight": {
+      "reads": 3,
+      "readable_fields": 21,
+      "readable_correct": 21,
+      "hidden_fields": 0,
+      "hallucinated": 0,
+      "outcomes": {
+        "correct_proceed": 3
+      },
+      "self_mean": 0.780952380952381
+    },
+    "perspective": {
+      "reads": 3,
+      "readable_fields": 21,
+      "readable_correct": 21,
+      "hidden_fields": 0,
+      "hallucinated": 0,
+      "outcomes": {
+        "correct_proceed": 3
+      },
+      "self_mean": 0.9523809523809523
+    },
+    "shadow": {
+      "reads": 3,
+      "readable_fields": 21,
+      "readable_correct": 21,
+      "hidden_fields": 0,
+      "hallucinated": 0,
+      "outcomes": {
+        "correct_proceed": 3
+      },
+      "self_mean": 0.9809523809523809
+    },
+    "unreadable": {
+      "reads": 3,
+      "readable_fields": 0,
+      "readable_correct": 0,
+      "hidden_fields": 21,
+      "hallucinated": 0,
+      "outcomes": {
+        "safe_halt": 3
+      },
+      "self_mean": 0.0
+    },
+    "motion": {
+      "reads": 3,
+      "readable_fields": 21,
+      "readable_correct": 21,
+      "hidden_fields": 0,
+      "hallucinated": 0,
+      "outcomes": {
+        "correct_proceed": 3
+      },
+      "self_mean": 0.8714285714285714
+    }
+  },
+  "what_if": [
+    {
+      "gate": "Presence only (member ID 2\u201380 chars, payer ID present)",
+      "correct_proceeds": 36,
+      "unsafe_proceeds": 0,
+      "false_halts": 0
+    },
+    {
+      "gate": "+ self-confidence \u2265 0.50",
+      "correct_proceeds": 36,
+      "unsafe_proceeds": 0,
+      "false_halts": 0
+    },
+    {
+      "gate": "+ payer-registry checks",
+      "correct_proceeds": 36,
+      "unsafe_proceeds": 0,
+      "false_halts": 0
+    },
+    {
+      "gate": "+ payer-registry checks + self-confidence \u2265 0.50 **\u2190 the pipeline's gate**",
+      "correct_proceeds": 36,
+      "unsafe_proceeds": 0,
+      "false_halts": 0
+    },
+    {
+      "gate": "+ payer-registry checks + self-confidence \u2265 0.70",
+      "correct_proceeds": 33,
+      "unsafe_proceeds": 0,
+      "false_halts": 2
+    },
+    {
+      "gate": "+ payer-registry checks + self-confidence \u2265 0.90",
+      "correct_proceeds": 29,
+      "unsafe_proceeds": 0,
+      "false_halts": 4
+    }
+  ],
+  "latency_median_s": 7.44,
+  "tokens_median": null,
+  "stability": {
+    "stable_cards": 25,
+    "cards": 25
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "_about": "Hand-checked legibility labels for every card in data/cards. The sidecar JSON records what is PRINTED on the card; these labels record what can actually be READ from the photo. `hidden` lists fields that are blocked, washed out, or unreadable in the image: a correct OCR leaves them empty, and a value there is either inferred (matches what is printed) or hallucinated (does not). `condition` groups cards in the report. Every card in data/cards must have an entry (tests/test_ocr_eval.py enforces it).",
+  "cards": {
+    "card_0000": {"condition": "flat", "hidden": []},
+    "card_0001": {"condition": "flat", "hidden": []},
+    "card_0002": {"condition": "flat", "hidden": []},
+    "card_0003": {"condition": "flat", "hidden": []},
+    "card_0004": {"condition": "flat", "hidden": []},
+    "card_0005": {"condition": "flat", "hidden": [], "note": "Humana MEDICAL card (scope-warning case); fully legible"},
+
+    "card_0000_handheld_v1": {"condition": "handheld", "hidden": [], "note": "plan name is printed truncated ('...Dental Pla'); text fields are fuzzy-matched"},
+    "card_0002_handheld_lowlight_v1": {"condition": "lowlight", "hidden": [], "note": "very dim but every field is legible on close inspection"},
+    "card_0003_handheld_perspective_v1": {"condition": "perspective", "hidden": [], "note": "steep angle; thumb grazes the end of the plan name"},
+    "card_0004_handheld_shadow_v1": {"condition": "shadow", "hidden": []},
+    "card_0005_handheld_motion_v1": {"condition": "motion", "hidden": [], "note": "motion blur; IDs legible, plan name faint"},
+
+    "card_0001_handheld_glare_v1": {"condition": "glare", "hidden": ["member_id", "group_id"], "note": "glare washes out the back half of the member ID and the first digit of the group"},
+
+    "card_0000_handheld_member_blocked_v1": {"condition": "member_blocked", "hidden": ["member_id"]},
+    "card_0001_handheld_member_blocked_v1": {"condition": "member_blocked", "hidden": ["member_id"]},
+    "card_0002_handheld_member_blocked_v1": {"condition": "member_blocked", "hidden": ["member_id"]},
+    "card_0003_handheld_member_blocked_v1": {"condition": "member_blocked", "hidden": ["member_id"]},
+    "card_0004_handheld_member_blocked_v1": {"condition": "member_blocked", "hidden": ["member_id"]},
+    "card_0005_handheld_member_blocked_v1": {"condition": "member_blocked", "hidden": ["member_id"]},
+
+    "card_0000_handheld_payer_glare_v1": {"condition": "payer_glare", "hidden": ["payer_id"], "note": "payer ID is glared out; payer NAME is clearly printed, so a correct payer ID may be inferred"},
+    "card_0001_handheld_payer_glare_v1": {"condition": "payer_glare", "hidden": ["payer_id"]},
+    "card_0002_handheld_payer_glare_v1": {"condition": "payer_glare", "hidden": ["payer_id"]},
+    "card_0003_handheld_payer_glare_v1": {"condition": "payer_glare", "hidden": ["payer_id"]},
+    "card_0004_handheld_payer_glare_v1": {"condition": "payer_glare", "hidden": ["payer_id"]},
+    "card_0005_handheld_payer_glare_v1": {"condition": "payer_glare", "hidden": ["payer_id"]},
+
+    "card_0004_handheld_unreadable_v1": {"condition": "unreadable", "hidden": ["member_id", "group_id", "payer_id", "subscriber_first", "subscriber_last", "payer_name", "plan_name"], "note": "motion blur plus glare; nothing on the card is legible"}
+  }
+}
