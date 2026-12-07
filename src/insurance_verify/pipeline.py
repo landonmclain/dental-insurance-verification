@@ -5,6 +5,7 @@ progress events via a callback.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 from opentelemetry.trace import StatusCode
 
 from insurance_verify.audit import get_audit_log, get_card_id, get_trace_id
-from insurance_verify.config import get_audit_settings, get_settings
+from insurance_verify.config import Settings, get_audit_settings, get_settings
 from insurance_verify.observability import root_span, trace_span
 from insurance_verify.schemas.card import CardFields, ExtractionResult
 from insurance_verify.schemas.eligibility import (
@@ -179,6 +180,8 @@ class Pipeline:
             t0 = time.monotonic()
             validated = self._validate(result)
             fields = self._missing_fields(result)
+            doubtful = self._low_confidence_fields(result)
+            mismatched = self._registry_failures(result)
             self._record(
                 "validate",
                 "ok" if validated else "error",
@@ -187,12 +190,8 @@ class Pipeline:
                 int((time.monotonic() - t0) * 1000),
             )
             if not validated:
-                if len(fields) == 1:
-                    clause = f"the {fields[0]} could not be read"
-                else:
-                    clause = " and ".join(fields) + " could not be read"
                 raise CardUnreadableError(
-                    f"Card unreadable - {clause}. "
+                    f"Card unreadable - {self._halt_clause(fields, doubtful, mismatched)}. "
                     "Capture a clearer, well-lit photo of the card. "
                     "No eligibility request was sent."
                 )
@@ -300,8 +299,10 @@ class Pipeline:
         except OSError:
             digest = p.name
         seed = int(digest[:8], 16)
-        member_id = f"{seed % 10**9:09d}"
         payer_id = ["84103", "AMTAS00425", "62308", "52133", "10134"][seed % 5]
+        # The payer's own test member ID, so the stub read passes the gate's
+        # member-ID format check for that payer.
+        member_id = get_payer(payer_id).stedi_member_id
         card = CardFields(
             member_id=member_id,
             payer_id=payer_id,
@@ -331,11 +332,95 @@ class Pipeline:
             missing.append("payer")
         return missing
 
+    def _low_confidence_fields(self, result: ExtractionResult) -> list[tuple[str, float | None]]:
+        """Required fields a model read that the model itself doubts: (label,
+        self-confidence) for each present member ID / payer ID whose per-field
+        self-confidence is below IV_FIELD_CONFIDENCE_MIN. Fails closed: a field
+        with no confidence reported counts as doubted (confidence None).
+
+        Per field, not an average: a thumb over the member ID still leaves six
+        clear fields, and the card-level mean stays high while the one field
+        that routes the 270 is a guess. The format check can't catch it either
+        -- an invented ID can be perfectly well-formed. Only model reads are
+        checked; the mock tier reads the answer key and reports no confidence.
+        """
+        if result.tier != "vlm":
+            return []
+        # Settings() rather than get_settings(): the gate needs no API keys, so a
+        # missing key must not turn into an error here (see get_audit_settings).
+        floor = Settings().field_confidence_min
+        doubtful: list[tuple[str, float | None]] = []
+        for field_name, label in (("member_id", "member ID"), ("payer_id", "payer")):
+            if not getattr(result.card, field_name):
+                continue  # already reported missing by _missing_fields
+            conf = result.self_confidence.get(field_name)
+            if conf is None or conf < floor:
+                doubtful.append((label, conf))
+        return doubtful
+
+    def _registry_failures(self, result: ExtractionResult) -> list[str]:
+        """Deterministic checks against the payer registry, for every read:
+
+        - the payer ID must be a known payer. An unknown one has no route: the
+          270 would otherwise go out with the Stedi client's fallback payer;
+        - the member ID must match that payer's member-ID format.
+
+        These catch a confident misread of a field that IS readable -- a "U"
+        read as "5", an extra digit -- which the confidence floor can't: the
+        model is sure of the wrong value. The registry is the demo's payers
+        (synth/payers.py); a deployment checks against the clearinghouse's
+        payer directory. Returns halt-message clauses; a missing field is
+        skipped, _missing_fields already names it. The member ID itself is not
+        echoed: it is PHI on a real card.
+        """
+        card = result.card
+        if not card.payer_id:
+            return []
+        payer = get_payer(card.payer_id)
+        if payer is None:
+            return [f"the payer ID {card.payer_id} is not a known payer"]
+        member_ok = card.member_id and MEMBER_ID_MIN_LEN <= len(card.member_id) <= MEMBER_ID_MAX_LEN
+        if (
+            member_ok
+            and payer.member_format
+            and not re.fullmatch(payer.member_format, card.member_id)
+        ):
+            return [f"the member ID does not match {payer.name}'s member ID format"]
+        return []
+
+    @staticmethod
+    def _halt_clause(
+        missing: list[str],
+        doubtful: list[tuple[str, float | None]],
+        mismatched: list[str] | None = None,
+    ) -> str:
+        """The reason part of the halt message, naming each failed field."""
+        floor = Settings().field_confidence_min
+        parts = [f"the {' and '.join(missing)} could not be read"] if missing else []
+        for label, conf in doubtful:
+            seen = "no confidence reported" if conf is None else f"confidence {conf:.2f}"
+            parts.append(f"the {label} could not be read confidently ({seen}, minimum {floor:.2f})")
+        parts.extend(mismatched or [])
+        return " and ".join(parts)
+
     def _validate(self, result: ExtractionResult) -> bool:
-        """Deterministic gate: member ID present and length-valid, payer present.
-        Mirrors the constraint Stedi enforces, so an unusable read halts here
-        instead of reaching the eligibility call."""
-        ok = not self._missing_fields(result)
+        """Deterministic gate, run before any request is built or sent:
+
+        - member ID present and 2-80 characters, payer ID present -- the
+          constraint Stedi enforces;
+        - for a model read, the model's own confidence in the member ID and the
+          payer ID each at least IV_FIELD_CONFIDENCE_MIN (_low_confidence_fields);
+        - a known payer ID, and a member ID in that payer's format
+          (_registry_failures).
+
+        An unusable, doubted or misread card halts here instead of reaching
+        eligibility.
+        """
+        ok = not (
+            self._missing_fields(result)
+            or self._low_confidence_fields(result)
+            or self._registry_failures(result)
+        )
         result.needs_review = not ok
         return ok
 

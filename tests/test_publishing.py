@@ -66,6 +66,7 @@ def _tracked_text_files() -> list[Path]:
     return files
 
 
+@pytest.mark.skipif(not CDT_LABELS, reason="local CDT labels not present (gitignored)")
 def test_every_shown_cdt_code_has_a_label():
     missing = sorted(c for c in _shown_cdt_codes() if c not in CDT_LABELS)
     assert not missing, f"codes the panel shows, with no label: {missing}"
