@@ -31,7 +31,10 @@ class ExtractionResult(BaseModel):
     """The result of extracting fields from a card image."""
 
     card: CardFields
+    # Confidence computed by validating extracted IDs against known formats.
     confidences: dict[str, float] = Field(default_factory=dict)
+    # Confidence self-reported by the model, per field (0-1 legibility rating).
+    self_confidence: dict[str, float] = Field(default_factory=dict)
     overall_confidence: float = 0.0
     tier: Literal["ocr", "vlm"] = "ocr"
     needs_review: bool = False

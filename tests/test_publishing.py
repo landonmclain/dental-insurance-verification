@@ -1,5 +1,4 @@
-"""Publishing guards: label coverage, word budget, and no reference text shipped.
-"""
+"""Publishing guards: label coverage, word budget, and no reference text shipped."""
 
 from __future__ import annotations
 

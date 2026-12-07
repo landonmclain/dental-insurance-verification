@@ -39,29 +39,45 @@ class Settings:
     )
     # OpenAI API key — same tier rules, selected by an "openai:" model prefix.
     openai_api_key: str = field(
-        default_factory=lambda: (
-            os.getenv("IV_OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
-        )
+        default_factory=lambda: os.getenv("IV_OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
     )
     vision_model: str = field(
         default_factory=lambda: os.getenv("IV_VISION_MODEL", "openai:gpt-6-luna")
     )
     # Text model for the Q&A chat; same prefix rule as vision.
-    ask_model: str = field(
-        default_factory=lambda: os.getenv("IV_ASK_MODEL", "openai:gpt-6-luna")
-    )
+    ask_model: str = field(default_factory=lambda: os.getenv("IV_ASK_MODEL", "openai:gpt-6-luna"))
     # Stedi eligibility API key (sandbox)
     stedi_api_key: str = field(default_factory=lambda: os.getenv("STEDI_API_KEY", ""))
     # Local OpenAI-compatible model server (Ollama, llama.cpp, Strata, LM Studio…)
     local_url: str = field(
-        default_factory=lambda: os.getenv(
-            "IV_LOCAL_URL", "http://localhost:11434/v1"
-        )
+        default_factory=lambda: os.getenv("IV_LOCAL_URL", "http://localhost:11434/v1")
     )
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("IV_DATA_DIR", "synth/output")))
     # Confidence below which a card is flagged for human review
     confidence_threshold: float = field(
         default_factory=lambda: float(os.getenv("IV_CONFIDENCE_THRESHOLD", "0.7"))
+    )
+    # The canonical audit stream: one append-only JSONL file, every server action.
+    # Lives under the gitignored state directory, so clearing the demo clears it.
+    audit_path: Path = field(
+        default_factory=lambda: Path(os.getenv("IV_AUDIT_PATH", "data/state/audit.jsonl"))
+    )
+    # Key for the audit hash chain (keyed HMAC); unset means a plain sha256 chain.
+    audit_key: str = field(default_factory=lambda: os.getenv("IV_AUDIT_KEY", ""))
+    # OTLP ingest endpoint (Langfuse accepts OTLP directly at
+    # /api/public/otel/v1/traces). Tracing is active only when all three of OTLP +
+    # LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY are set, so a shipped demo with no
+    # keys emits nothing and traces stay on the machine.
+    otlp_endpoint: str = field(
+        default_factory=lambda: (
+            os.getenv("IV_OTEL_EXPORT_ENDPOINT") or os.getenv("OTLP_ENDPOINT", "")
+        )
+    )
+    langfuse_public_key: str = field(default_factory=lambda: os.getenv("LANGFUSE_PUBLIC_KEY", ""))
+    langfuse_secret_key: str = field(default_factory=lambda: os.getenv("LANGFUSE_SECRET_KEY", ""))
+    # Langfuse UI root, used to link an audit line's trace id to its trace.
+    langfuse_base_url: str = field(
+        default_factory=lambda: os.getenv("LANGFUSE_BASE_URL", "http://localhost:3000")
     )
 
     @property
@@ -85,6 +101,12 @@ class Settings:
         """The Q&A chat needs a text model, so it is disabled in mock mode."""
         return self.mode in ("llm", "live")
 
+    @property
+    def tracing_enabled(self) -> bool:
+        """OTel tracing is active only when all three ingest keys are set. No
+        keys means no spans leave the machine."""
+        return bool(self.otlp_endpoint and self.langfuse_public_key and self.langfuse_secret_key)
+
     def missing_keys(self) -> list[str]:
         """Env var names the selected tier needs that are not set."""
         needed: list[str] = []
@@ -98,11 +120,7 @@ class Settings:
                 needed.append(provider)
         if self.mode == "live":
             needed.append("STEDI_API_KEY")
-        return [
-            name
-            for name in dict.fromkeys(needed)
-            if not getattr(self, _KEY_FIELDS[name])
-        ]
+        return [name for name in dict.fromkeys(needed) if not getattr(self, _KEY_FIELDS[name])]
 
 
 def provider_of(model: str) -> str:
@@ -121,3 +139,12 @@ def get_settings() -> Settings:
             "use IV_MODE=mock to run with no keys"
         )
     return settings
+
+
+def get_audit_settings() -> Settings:
+    """Settings for the audit write points. The audit stream is local and needs no
+    API keys, so its env keys (IV_AUDIT_PATH, IV_AUDIT_KEY, OTLP/Langfuse) must not
+    trigger the live-mode key validation get_settings() does: a test that runs the
+    pipeline with IV_MODE=live and no keys must reach the validate gate, not a key
+    error raised inside an audit line."""
+    return Settings()

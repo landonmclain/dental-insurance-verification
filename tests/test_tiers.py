@@ -161,7 +161,7 @@ def test_llm_mode_runs_real_vlm_on_the_committed_png(monkeypatch: pytest.MonkeyP
             "subscriber_last": "Nguyen",
             "payer_name": "Delta Dental",
             "plan_name": "PPO Standard",
-        }
+        }, {}
 
     monkeypatch.setattr("insurance_verify.extract.vlm._call_openrouter", fake_openrouter)
     result = Pipeline()._extract(CARD)
@@ -188,7 +188,7 @@ def test_llm_mode_openai_backend_runs_real_ocr(monkeypatch: pytest.MonkeyPatch):
             "subscriber_last": "Nguyen",
             "payer_name": "Delta Dental",
             "plan_name": "PPO Standard",
-        }
+        }, {}
 
     monkeypatch.setattr("insurance_verify.extract.vlm._call_openai", fake_openai)
     result = Pipeline()._extract(CARD)
@@ -225,7 +225,7 @@ def test_live_mode_calls_real_stedi(monkeypatch: pytest.MonkeyPatch):
             "subscriber_last": "Nguyen",
             "payer_name": "Delta Dental",
             "plan_name": "PPO Standard",
-        }
+        }, {}
 
     monkeypatch.setattr("insurance_verify.eligibility.stedi.check_eligibility", fake_stedi)
     monkeypatch.setattr("insurance_verify.extract.vlm._call_openrouter", fake_openrouter)

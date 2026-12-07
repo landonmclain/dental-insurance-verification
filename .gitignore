@@ -13,9 +13,15 @@ dist/
 
 # Generated synthetic data (regenerable)
 synth/output/
+# Imagegen scratch: AI-generated card variants copied into data/cards, prompt
+# sidecars. Regenerable, large (43M) - keep local-only.
+output/
 
 # Full Stedi 271 captures — real payer response bodies, kept local-only
 data/captures/
+# Runtime state — the append-only audit stream and local server state.
+# Clearable and regenerable, kept local-only; never commit.
+data/state/
 evals/results/*.png
 evals/results/*.html
 

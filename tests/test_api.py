@@ -1,14 +1,22 @@
-"""Tests for the FastAPI app (api.py): health, verify, events, 404."""
+"""Tests for the FastAPI app (api.py): health, verify, events, 404, request audit."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from insurance_verify.api import app
 
 client = TestClient(app)
+
+
+def _audit_lines(path: Path) -> list[dict]:
+    """Parsed audit lines, reading the stream the app wrote during this test."""
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
 def test_health():
@@ -65,3 +73,30 @@ def test_events_streams_result_and_end():
 def test_events_unknown_job_404():
     resp = client.get("/events/does-not-exist")
     assert resp.status_code == 404
+
+
+def test_request_logged_as_http_request(tmp_path, monkeypatch):
+    # Redirect the stream to tmp_path so tests never append to the demo's log.
+    monkeypatch.setenv("IV_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    http_lines = [l for l in _audit_lines(tmp_path / "audit.jsonl") if l["category"] == "http.request"]
+    assert len(http_lines) == 1
+    line = http_lines[0]
+    assert line["action"] == "GET /health"
+    assert line["status"] == "ok"
+    assert line["detail"] == {"path": "/health", "status_code": 200}
+    assert isinstance(line["duration_ms"], int)
+    # The echoed header and the recorded line name the same trace.
+    assert line["trace_id"] == resp.headers["X-Trace-Id"]
+
+
+def test_request_logs_refused_for_404(tmp_path, monkeypatch):
+    monkeypatch.setenv("IV_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
+    resp = client.post("/verify", json={"card_id": "card_9999"})
+    assert resp.status_code == 404
+    http_lines = [l for l in _audit_lines(tmp_path / "audit.jsonl") if l["category"] == "http.request"]
+    assert len(http_lines) == 1
+    assert http_lines[0]["status"] == "refused"
+    assert http_lines[0]["detail"]["status_code"] == 404
+    assert http_lines[0]["action"] == "POST /verify"
