@@ -259,9 +259,15 @@ def _stream_openai_completions(endpoint: str, messages: list[dict], model: str, 
             chunk = json.loads(data)
             if chunk.get("usage") is not None:
                 usage = chunk["usage"]
-            delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
-            if delta:
-                yield delta
+            # The final usage chunk (sent when include_usage is set) carries an
+            # EMPTY choices list, so indexing [0] on it raises IndexError -- the
+            # "list index out of range" the ask drawer reports after streaming.
+            # A delta exists only when a choice is present.
+            choices = chunk.get("choices") or []
+            if choices:
+                delta = choices[0].get("delta", {}).get("content", "")
+                if delta:
+                    yield delta
     return usage
 
 

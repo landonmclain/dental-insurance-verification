@@ -1,5 +1,7 @@
+import json
 from pathlib import Path
 
+import insurance_verify.ask as ask
 from insurance_verify.ask import build_context
 from insurance_verify.benefits import parse_271
 
@@ -49,3 +51,50 @@ def test_build_context_without_payer_name():
     ctx = build_context(cat, raw)
     assert "PAYER: Unknown" in ctx
     assert "ELIGIBILITY STATUS: active" in ctx
+
+
+def _collect(gen):
+    """Consume a token generator, returning (tokens, usage) from StopIteration."""
+    tokens = []
+    while True:
+        try:
+            tokens.append(next(gen))
+        except StopIteration as stop:
+            return tokens, stop.value
+
+
+def _fake_urlopen(lines: list[bytes]):
+    """A urlopen stand-in: a context manager whose iteration yields SSE lines."""
+    class Resp:
+        def __enter__(self):
+            return iter(lines)
+        def __exit__(self, *exc):
+            return False
+    return lambda req, timeout=None: Resp()
+
+
+def test_stream_survives_usage_chunk_with_empty_choices(monkeypatch):
+    """Regression: the include_usage final chunk carries empty choices, which
+    used to raise IndexError -- the ask drawer's "list index out of range".
+    Streaming must finish with the tokens and the usage, not an error."""
+    lines = [
+        b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n',
+        b'data: {"choices":[{"delta":{"content":" there"}}]}\n',
+        b'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n',
+        b"data: [DONE]\n",
+    ]
+    monkeypatch.setattr(ask.urllib.request, "urlopen", _fake_urlopen(lines))
+    tokens, usage = _collect(ask._stream_openai_completions("https://x/v1", [{"role": "user", "content": "hi"}], "m", "k"))
+    assert tokens == ["Hi", " there"]
+    assert usage["total_tokens"] == 12
+
+
+def test_stream_usage_only_chunk_yields_no_tokens(monkeypatch):
+    lines = [
+        b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}\n',
+        b"data: [DONE]\n",
+    ]
+    monkeypatch.setattr(ask.urllib.request, "urlopen", _fake_urlopen(lines))
+    tokens, usage = _collect(ask._stream_openai_completions("https://x/v1", [], "m", "k"))
+    assert tokens == []
+    assert usage["prompt_tokens"] == 3
