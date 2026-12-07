@@ -10,12 +10,12 @@ from __future__ import annotations
 import base64
 import json
 import re
-import urllib.request
 from pathlib import Path
 
 from insurance_verify.audit import get_card_id
 from insurance_verify.config import get_settings
 from insurance_verify.observability import trace_span
+from insurance_verify.openai_compat import open_chat
 from insurance_verify.schemas.card import CardFields, ExtractionResult
 from synth.payers import get_payer
 
@@ -74,15 +74,7 @@ def _call_openai_completions(
         ],
         "temperature": 0,
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with open_chat(endpoint, payload, api_key) as resp:
         body = json.loads(resp.read())
     content = body["choices"][0]["message"]["content"]
     # Strip markdown code fences if the model wraps the JSON.

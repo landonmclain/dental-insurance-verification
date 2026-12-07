@@ -1,7 +1,7 @@
-import json
 from pathlib import Path
 
 import insurance_verify.ask as ask
+import insurance_verify.openai_compat as openai_compat
 from insurance_verify.ask import build_context
 from insurance_verify.benefits import parse_271
 
@@ -65,11 +65,14 @@ def _collect(gen):
 
 def _fake_urlopen(lines: list[bytes]):
     """A urlopen stand-in: a context manager whose iteration yields SSE lines."""
+
     class Resp:
         def __enter__(self):
             return iter(lines)
+
         def __exit__(self, *exc):
             return False
+
     return lambda req, timeout=None: Resp()
 
 
@@ -80,21 +83,24 @@ def test_stream_survives_usage_chunk_with_empty_choices(monkeypatch):
     lines = [
         b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n',
         b'data: {"choices":[{"delta":{"content":" there"}}]}\n',
-        b'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n',
+        b'data: {"choices":[],"usage":'
+        b'{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n',
         b"data: [DONE]\n",
     ]
-    monkeypatch.setattr(ask.urllib.request, "urlopen", _fake_urlopen(lines))
-    tokens, usage = _collect(ask._stream_openai_completions("https://x/v1", [{"role": "user", "content": "hi"}], "m", "k"))
+    monkeypatch.setattr(openai_compat.urllib.request, "urlopen", _fake_urlopen(lines))
+    messages = [{"role": "user", "content": "hi"}]
+    tokens, usage = _collect(ask._stream_openai_completions("https://x/v1", messages, "m", "k"))
     assert tokens == ["Hi", " there"]
     assert usage["total_tokens"] == 12
 
 
 def test_stream_usage_only_chunk_yields_no_tokens(monkeypatch):
     lines = [
-        b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}\n',
+        b'data: {"choices":[],"usage":'
+        b'{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}\n',
         b"data: [DONE]\n",
     ]
-    monkeypatch.setattr(ask.urllib.request, "urlopen", _fake_urlopen(lines))
+    monkeypatch.setattr(openai_compat.urllib.request, "urlopen", _fake_urlopen(lines))
     tokens, usage = _collect(ask._stream_openai_completions("https://x/v1", [], "m", "k"))
     assert tokens == []
     assert usage["prompt_tokens"] == 3
