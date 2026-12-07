@@ -5,7 +5,9 @@ chat off — no keys, no model, no network. Tests that opt into a tier set
 ``IV_MODE`` themselves.
 
 config.py loads the developer's .env at import, so tests clear every variable
-.env can set: hermetic-ness does not depend on the machine.
+.env can set: hermetic-ness does not depend on the machine. The audit stream is
+redirected to each test's ``tmp_path``: middleware and pipeline write points
+append there, so test traffic never lands in the demo's ``data/state`` stream.
 """
 
 from __future__ import annotations
@@ -33,3 +35,11 @@ def hermetic_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _ENV_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("IV_MODE", "mock")
+
+
+@pytest.fixture(autouse=True)
+def audit_stream(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the audit stream at this test's tmp dir; write points append here."""
+    path = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("IV_AUDIT_PATH", str(path))
+    return path

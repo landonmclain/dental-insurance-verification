@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from insurance_verify.audit import (
     set_card_id,
     set_trace_id,
 )
-from insurance_verify.config import get_settings, provider_of
+from insurance_verify.config import get_audit_settings, get_settings, provider_of
 from insurance_verify.events import broker, sse_format
 from insurance_verify.observability import flush_observability, setup_observability
 
@@ -55,15 +56,30 @@ def _start_tracing() -> None:
 
 @app.middleware("http")
 async def trace_request(request, call_next):
-    """Open one trace per request and carry its id in the context var, so the
-    audit write points (and the OTel spans) all share one W3C trace id. The
-    response echoes the id in a header, so a client (the eval harness) can read
-    the trace id for the run it just triggered."""
+    """Open one trace per request, carry its id in the context var, and record
+    the request as one ``http.request`` audit line — the taxonomy's catch-all.
+
+    The response echoes the trace id in a header, so a client (the eval harness)
+    can read the trace id for the run it just triggered. The line carries method,
+    path, status code, and duration; bodies stay with the write points that own
+    them (ui.action, stedi.eligibility), so the catch-all stays cheap. Reads
+    exclude this category by default, which is what keeps the frontend's polling
+    of /config and /audit/verify out of the page's default view.
+    """
     trace_id = new_trace_id()
     set_trace_id(trace_id)
+    start = time.monotonic()
     response = await call_next(request)
     response.headers["X-Trace-Id"] = trace_id
     flush_observability()
+    settings = get_audit_settings()
+    get_audit_log(settings.audit_path, settings.audit_key).log(
+        "http.request",
+        f"{request.method} {request.url.path}",
+        status="ok" if response.status_code < 400 else "refused",
+        duration_ms=int((time.monotonic() - start) * 1000),
+        detail={"path": request.url.path, "status_code": response.status_code},
+    )
     return response
 
 
