@@ -235,10 +235,10 @@ def test_live_mode_calls_real_stedi(monkeypatch: pytest.MonkeyPatch):
         return {
             "member_id": "812345678",
             "group_id": "5121024",
-            "payer_id": "75216",
+            "payer_id": "AMTAS00425",
             "subscriber_first": "Ava",
             "subscriber_last": "Nguyen",
-            "payer_name": "Delta Dental",
+            "payer_name": "Ameritas",
             "plan_name": "PPO Standard",
             # A clear read: the gate's per-field confidence floor passes.
             "confidence": {"member_id": 0.95, "payer_id": 0.95},

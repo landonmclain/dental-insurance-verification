@@ -98,7 +98,7 @@ def test_extract_falls_back_without_sidecar(tmp_path: Path):
 
 def test_validate_ok_for_valid_card():
     result = ExtractionResult(
-        card=CardFields(member_id="123", payer_id="AMTAS00425"),
+        card=CardFields(member_id="123456789", payer_id="AMTAS00425"),
         overall_confidence=0.9,
     )
     assert Pipeline()._validate(result) is True
@@ -400,3 +400,76 @@ def test_gate_ignores_confidence_for_mock_reads():
     """The mock tier reads the answer key and reports no self-confidence."""
     result = ExtractionResult(card=CardFields(member_id="404404404", payer_id="52133"), tier="ocr")
     assert Pipeline()._validate(result) is True
+
+
+# --- payer-registry checks -------------------------------------------------------
+
+
+def _read(member_id: str, payer_id: str, conf: float = 0.97) -> ExtractionResult:
+    """A model read the model is confident in (above the floor)."""
+    return ExtractionResult(
+        card=CardFields(member_id=member_id, payer_id=payer_id),
+        self_confidence={"member_id": conf, "payer_id": conf},
+        tier="vlm",
+    )
+
+
+def test_gate_halts_on_unknown_payer_before_stedi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The OCR eval's case: an extra digit read into the payer ID (61101 ->
+    611101) at 0.97 confidence. Unknown payers used to fall through to the
+    Stedi client's fallback payer; now the gate halts first."""
+    png = _make_gt(tmp_path)
+    calls = []
+    monkeypatch.setenv("IV_MODE", "live")
+    monkeypatch.setattr(
+        "insurance_verify.eligibility.stedi.check_eligibility", lambda r: calls.append(r)
+    )
+    monkeypatch.setattr(Pipeline, "_extract", lambda self, p: _read("HUMANA123", "611101"))
+    with pytest.raises(CardUnreadableError) as exc:
+        Pipeline().run(png)
+    assert "the payer ID 611101 is not a known payer" in str(exc.value)
+    assert calls == []
+
+
+def test_gate_halts_on_member_id_in_the_wrong_format():
+    """The OCR eval's case: Cigna's "U3141592653" read as "53141592653" in low
+    light, confidently. Cigna IDs are a letter and ten digits."""
+    p = Pipeline()
+    result = _read("53141592653", "62308")
+    assert p._validate(result) is False
+    assert p._registry_failures(result) == ["the member ID does not match Cigna's member ID format"]
+
+
+def test_halt_message_does_not_echo_the_member_id():
+    """The member ID is PHI on a real card: the message names the field only."""
+    p = Pipeline()
+    clause = p._halt_clause([], [], p._registry_failures(_read("53141592653", "62308")))
+    assert "53141592653" not in clause
+
+
+@pytest.mark.parametrize(
+    ("member_id", "payer_id"),
+    [
+        ("AFK987654321", "84103"),
+        ("007007007", "AMTAS00425"),
+        ("U3141592653", "62308"),
+        ("404404404", "52133"),
+        ("88877788", "10134"),
+        ("HUMANA123", "61101"),
+    ],
+)
+def test_gate_passes_every_registry_payer_in_format(member_id, payer_id):
+    assert Pipeline()._validate(_read(member_id, payer_id)) is True
+
+
+def test_registry_checks_apply_to_mock_reads_too():
+    # Unlike the confidence floor, the registry checks need no model output.
+    result = ExtractionResult(card=CardFields(member_id="123", payer_id="AMTAS00425"), tier="ocr")
+    assert Pipeline()._validate(result) is False
+
+
+def test_missing_member_id_is_not_also_reported_as_wrong_format():
+    p = Pipeline()
+    result = _read("", "62308")
+    assert p._registry_failures(result) == []
+    assert p._missing_fields(result) == ["member ID"]
