@@ -36,6 +36,46 @@ The result panel shows, in order:
 - **Benefit coverage** — every covered / not-covered procedure code the 271 reports.
 - **Raw 271 response** — the full response, formatted as X12 segments and as JSON.
 
+If the 271 comes back as **medical** coverage, the demo shows a scope warning
+("this appears to be a medical card, not dental") above the result, and the run's
+summarize span is flagged `WARNING` in the trace.
+
+### Audit log
+
+Every server action is recorded in one **tamper-evident, append-only audit stream**
+(`data/state/audit.jsonl`, gitignored). Each line carries `seq`, timestamp,
+`card_id` / `job_id`, the W3C `trace_id`, a category, status (`ok` / `error` /
+`refused`), duration, and — for external calls — the full request and response
+bodies (e.g. the raw X12 sent to and received from Stedi). Each line's hash covers
+its content plus the previous line's hash, so editing or deleting any recorded line
+breaks the chain. Set `IV_AUDIT_KEY` to make it a keyed HMAC chain.
+
+Categories: `ui.action` (user-triggered verify/ask), `pipeline.stage`,
+`stedi.eligibility`, `model.call`, `model.ask`, and `http.request` — a catch-all
+line per backend request (method, path, status code, duration). Reads exclude
+`http.request` by default so the frontend's own polling doesn't bury the events.
+
+The **Audit log** page (`/audit`, linked from the demo header) shows the stream
+newest-first, grouped by day, with a chain-integrity banner, filters by card and
+category, page size and prev/next paging, and expandable rows for the recorded
+bodies. The same data is available from the API:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /audit` | Filtered page (`category` repeatable, `card_id`, `job_id`, `trace_id`, `status`, `since`, `limit`, `offset`) |
+| `GET /audit/raw` | The newest `n` lines (tail), same card/category filters |
+| `GET /audit/events` | Milestones only — an executive summary per card run |
+| `GET /audit/verify` | Hash-chain check: `{ok, break_at_seq}` |
+
+### Tracing
+
+Each request opens one trace; its id is echoed in the `X-Trace-Id` response header
+and stamped on every audit line it produced. Card runs get a root span with child
+spans per pipeline stage and model call. When an OTLP endpoint and Langfuse keys
+are configured, spans ship over OTLP to [Langfuse](https://langfuse.com) (which can
+run locally), so one id ties a raw audit line to its Langfuse trace. With no
+tracing config, nothing is exported and traces stay on the machine.
+
 ## How it works
 
 ```
@@ -104,6 +144,11 @@ Every option is documented in [`.env.example`](.env.example). The env vars:
 | `STEDI_API_KEY` | — | Stedi API key; required for `live` (production account) |
 | `IV_DATA_DIR` | `synth/output` | Generated card output directory |
 | `IV_CONFIDENCE_THRESHOLD` | `0.7` | Confidence below which a card escalates to human review |
+| `IV_AUDIT_PATH` | `data/state/audit.jsonl` | The append-only audit stream |
+| `IV_AUDIT_KEY` | — | Key for the audit hash chain (keyed HMAC); unset means plain sha256 |
+| `IV_OTEL_EXPORT_ENDPOINT` | — | OTLP traces endpoint (falls back to `OTLP_ENDPOINT`), e.g. Langfuse's `/api/public/otel/v1/traces` |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | — | Langfuse keys; tracing is on only when these and the endpoint are all set |
+| `LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse UI root, for linking trace ids |
 
 ## Privacy
 
@@ -129,8 +174,11 @@ insurance-verify/
     summarize/         # 271 to plain-English benefit summary
     pipeline.py        # plain-Python orchestration tying it together
     events.py          # real-time pipeline event stream (SSE)
-    api.py             # FastAPI app: /verify + /events/{job_id}
+    audit.py           # tamper-evident, hash-chained audit stream
+    observability.py   # OpenTelemetry spans over OTLP (Langfuse), env-gated
+    api.py             # FastAPI app: /verify, /ask, /events/{job_id}, /audit/*
   data/cards/          # committed synthetic sample cards + ground-truth sidecars
-  frontend/            # Next.js demo: card picker, live status, result
+  data/state/          # runtime state (audit stream) — gitignored
+  frontend/            # Next.js demo: card picker, live status, result, /audit page
   synth/               # card templates, generator
 ```
