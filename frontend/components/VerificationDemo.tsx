@@ -16,14 +16,23 @@ export type PipelineEvent = {
   elapsed_ms: number;
 };
 
+/** One plain-English benefit; mirrors the backend's schemas.summary.BenefitItem. */
+export type BenefitItem = {
+  name: string;
+  value?: string;
+  /** Coverage tier (Basic / Major / Orthodontic / Preventative) when known. */
+  category?: string;
+  needs_confirmation?: boolean;
+};
+
 export type BenefitSummary = {
   patient_name?: string;
   payer?: string;
   eligibility_status: string;
   coverage_type?: string;
-  benefits: { name: string; value?: string; needs_confirmation?: boolean }[];
+  benefits: BenefitItem[];
   benefit_lines: BenefitLine[];
-  non_covered: { name: string; value?: string }[];
+  non_covered: BenefitItem[];
   missing: string[];
   headline: string;
   raw_response?: string;
@@ -202,7 +211,6 @@ export default function VerificationDemo() {
           raw={summary.raw_response}
           x12={summary.x12}
           lines={summary.benefit_lines}
-          nonCovered={summary.non_covered}
         />
       )}
       {askEnabled && (
