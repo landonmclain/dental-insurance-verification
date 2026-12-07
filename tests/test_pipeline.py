@@ -398,7 +398,5 @@ def test_gate_reports_missing_and_doubted_together():
 
 def test_gate_ignores_confidence_for_mock_reads():
     """The mock tier reads the answer key and reports no self-confidence."""
-    result = ExtractionResult(
-        card=CardFields(member_id="404404404", payer_id="52133"), tier="ocr"
-    )
+    result = ExtractionResult(card=CardFields(member_id="404404404", payer_id="52133"), tier="ocr")
     assert Pipeline()._validate(result) is True

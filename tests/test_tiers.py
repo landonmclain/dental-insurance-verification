@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from insurance_verify import ask
 from insurance_verify.api import app
+from insurance_verify.benefits import codes
 from insurance_verify.benefits.codes import describe
 from insurance_verify.config import get_settings
 from insurance_verify.pipeline import Pipeline
@@ -103,11 +104,25 @@ def test_live_mode_without_stedi_key_fails(monkeypatch: pytest.MonkeyPatch):
         get_settings()
 
 
+# The CDT labels and reference descriptions are local-only (gitignored), so a
+# fresh clone has neither: these tests skip there instead of failing, or passing
+# for the wrong reason.
+needs_labels = pytest.mark.skipif(
+    not codes.CDT_LABELS, reason="local CDT labels not present (gitignored)"
+)
+needs_reference = pytest.mark.skipif(
+    not (codes.CDT_LABELS and codes._REFERENCE_CODES),
+    reason="local CDT labels and reference descriptions not present (gitignored)",
+)
+
+
+@needs_labels
 def test_descriptions_are_demo_labels_in_mock():
     # A code with reference text shows only our hand-written label in the demo tier.
     assert describe("D0120", "CDT") == "Exam, established patient"
 
 
+@needs_reference
 def test_reference_text_shows_in_live(monkeypatch: pytest.MonkeyPatch):
     # Live mode shows reference CDT text. The string itself is not committed, so
     # the test compares against the demo label — live must differ from it.
