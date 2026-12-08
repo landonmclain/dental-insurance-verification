@@ -1,5 +1,9 @@
 # Dental Insurance Verification
 
+[![CI](https://github.com/landonmclain/dental-insurance-verification/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/landonmclain/dental-insurance-verification/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
 A working pipeline that turns a photo of a **dental insurance card** into a verified
 eligibility result and a plain-English benefit summary.
 
